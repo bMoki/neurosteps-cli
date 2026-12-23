@@ -3,6 +3,7 @@ import type { NsContext, NsProgressEvent, NsQuestion } from "../core";
 import { applyWhenUnavailable } from "../core";
 import { isNoInputEnabled } from "./cli";
 import { colors } from "./logger";
+import { progressLabel } from "./progress";
 import { confirm } from "./prompt";
 
 interface TerminalContextDeps {
@@ -23,7 +24,7 @@ export function createTerminalContext(
 
   return {
     emit(event: NsProgressEvent): void {
-      spinner.text = colors.info(formatLabel(event));
+      spinner.text = colors.info(progressLabel(event));
     },
 
     async ask(question: NsQuestion): Promise<boolean> {
@@ -53,11 +54,4 @@ export function stopSpinnerOnError(spinner: Ora): (error: unknown) => never {
 
 function isInteractiveInput(): boolean {
   return !isNoInputEnabled() && Boolean(process.stdin.isTTY);
-}
-
-function formatLabel(event: NsProgressEvent): string {
-  if (event.index === undefined || event.total === undefined) {
-    return event.label;
-  }
-  return `[${event.index}/${event.total}] ${event.label}`;
 }

@@ -51,10 +51,19 @@ O núcleo não confirma remoções; o adapter confirma.
 
 O `ctx.ask` do núcleo (hoje só a instalação de dependências no `prepare`) também vira elicitation. Sem elicitation, aplica `whenUnavailable`, como o contexto silencioso; a dica do erro aponta o campo de input que decide antes (ex.: `installMissingDeps`).
 
+Decidido no ticket #7, para o `ctx.ask`:
+
+- A elicitation é um formulário com um campo booleano `answer` ("Sim"), com o `default` da pergunta.
+- `accept` devolve o campo; `decline` vale não; `cancel` é `cancelado`, com a dica do campo que decide antes.
+- Sem resposta em 10 minutos (o timeout padrão do SDK, 60 s, é curto para um humano), ou com falha da elicitation, vale o `whenUnavailable`, como num cliente sem elicitation.
+
 ## Progresso e interrupção
 
 - `ctx.emit` vira `notifications/progress` quando o cliente manda `progressToken`. Mantém vivo o timer de inatividade do Claude Code.
 - `notifications/cancelled` não interrompe a operação: ela termina e o resultado é descartado.
+- Quando o cliente fecha a entrada, o servidor espera as operações em andamento, inclusive as canceladas, antes de sair, para não deixar uma branch meio preparada.
+
+Conferido na documentação do Claude Code em 2026-12-23, no ticket #7: no stdio, a chamada aborta depois de 30 minutos sem resposta nem progresso (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`), e cada progresso reinicia esse timer. Depois de 2 minutos a chamada vai para segundo plano (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`), que mostra o último progresso. O limite total (`timeout` do servidor ou `MCP_TOOL_TIMEOUT`) não é estendido pelo progresso.
 
 ## Resultado
 

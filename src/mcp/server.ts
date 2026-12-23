@@ -1,14 +1,19 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import {
+  type CallToolRequest,
   type CallToolResult,
   CallToolRequestSchema,
   ErrorCode,
   ListToolsRequestSchema,
   McpError,
+  type ServerNotification,
+  type ServerRequest,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { type NsContext, applyWhenUnavailable } from "../core";
+import { type NsContext, type NsQuestion, NsError, applyWhenUnavailable, cancelado } from "../core";
+import { progressLabel } from "../lib/progress";
 import { RpcInputError, type NsOperations } from "../rpc/operations";
 import type { RpcErrorBody } from "../rpc/protocol";
 import { toErrorBody } from "../rpc/server";
@@ -17,7 +22,8 @@ import { MCP_TOOLS, type McpTool } from "./tools";
 export interface McpServerDeps {
   version: string;
   logError?: (error: unknown) => void;
-  tools?: McpTool[];
+  /** Abortado quando o cliente fecha a entrada: pergunta aberta deixa de esperar resposta. */
+  closing?: AbortSignal;
 }
 
 /**
@@ -26,11 +32,11 @@ export interface McpServerDeps {
  * só tool desconhecida é erro de protocolo.
  */
 export function createMcpServer(operations: NsOperations, deps: McpServerDeps): Server {
-  const { version, logError = () => {}, tools = MCP_TOOLS } = deps;
+  const { version, logError = () => {}, closing } = deps;
   const server = new Server({ name: "ns", version }, { capabilities: { tools: {} } });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: tools.map((tool): Tool => ({
+    tools: MCP_TOOLS.map((tool): Tool => ({
       name: tool.name,
       description: tool.description,
       inputSchema: inputSchemaOf(operations[tool.operation].schema),
@@ -38,29 +44,98 @@ export function createMcpServer(operations: NsOperations, deps: McpServerDeps): 
     })),
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
-    const tool = tools.find(({ name }) => name === request.params.name);
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
+    const tool = MCP_TOOLS.find(({ name }) => name === request.params.name);
     if (!tool) {
       throw new McpError(ErrorCode.InvalidParams, `Tool desconhecida: '${request.params.name}'.`);
     }
     const input = request.params.arguments ?? {};
     try {
-      const result = await operations[tool.operation](input, silentContext());
+      const result = await operations[tool.operation](input, toolContext({ server, tool, request, extra, logError, closing }));
       return success(tool.projection ? tool.projection(result, input) : asRecord(result));
     } catch (error) {
-      return failure(errorOf(error, operations[tool.operation].schema, logError));
+      return failure(errorOf(error, tool, operations[tool.operation].schema, logError));
     }
   });
 
   return server;
 }
 
-/** Progresso e perguntas ainda não chegam ao cliente: perguntas caem no `whenUnavailable`. */
-function silentContext(): NsContext {
+/** Uma pergunta sem resposta do humano pode esperar; o timeout padrão do SDK (60 s) é curto para isso. */
+const ELICITATION_TIMEOUT_MS = 10 * 60_000;
+
+interface ToolCall {
+  server: Server;
+  tool: McpTool;
+  request: CallToolRequest;
+  extra: RequestHandlerExtra<ServerRequest, ServerNotification>;
+  logError: (error: unknown) => void;
+  closing?: AbortSignal;
+}
+
+/**
+ * Progresso vira `notifications/progress`, se o cliente mandou `progressToken`; sem token, é descartado.
+ * Pergunta vira elicitation de sim/não; sem elicitation, ou sem resposta, vale o `whenUnavailable`.
+ * A operação ignora `notifications/cancelled`: termina, e o SDK descarta o resultado.
+ */
+function toolContext(call: ToolCall): NsContext {
+  const { request, extra } = call;
+  const progressToken = request.params._meta?.progressToken;
+  let progress = 0;
   return {
-    emit() {},
-    ask: async (question) => applyWhenUnavailable(question),
+    emit(event) {
+      if (progressToken === undefined) return;
+      progress++;
+      extra
+        .sendNotification({ method: "notifications/progress", params: { progressToken, progress, message: progressLabel(event) } })
+        .catch(() => {});
+    },
+    ask: (question) => askHuman(call, question),
   };
+}
+
+/**
+ * Sem resposta (cliente sem elicitation, chamada cancelada, entrada fechada, timeout), vale o
+ * `whenUnavailable`. A dica do cancelamento, o campo de input que decide antes, entra em `errorOf`.
+ */
+async function askHuman(call: ToolCall, question: NsQuestion): Promise<boolean> {
+  const { server, extra } = call;
+  if (!server.getClientCapabilities()?.elicitation?.form) return unanswered(question);
+  const signal = call.closing ? AbortSignal.any([extra.signal, call.closing]) : extra.signal;
+  const answer = await server
+    .elicitInput(
+      {
+        message: question.message,
+        requestedSchema: {
+          type: "object",
+          properties: { answer: { type: "boolean", title: "Sim", default: question.default } },
+          required: ["answer"],
+        },
+      },
+      { relatedRequestId: extra.requestId, timeout: ELICITATION_TIMEOUT_MS, signal },
+    )
+    .catch((error: unknown) => {
+      if (!signal.aborted) call.logError(error);
+      return undefined;
+    });
+  if (!answer) return unanswered(question);
+  if (answer.action === "accept") return answer.content?.answer === true;
+  if (answer.action === "decline") return false;
+  throw cancelado(`Cancelado pelo humano: "${question.message}".`);
+}
+
+/** Sem a dica do núcleo, que é de terminal ("rode em um terminal interativo"). */
+function unanswered(question: NsQuestion): boolean {
+  try {
+    return applyWhenUnavailable(question);
+  } catch (error) {
+    if (error instanceof NsError && error.category === "cancelado") throw cancelado(error.message);
+    throw error;
+  }
+}
+
+function answerHint(tool: McpTool): string | undefined {
+  return tool.answeredBy ? `Informe \`${tool.answeredBy}\` para decidir sem perguntar.` : undefined;
 }
 
 function inputSchemaOf(schema: z.ZodType): Tool["inputSchema"] {
@@ -70,13 +145,18 @@ function inputSchemaOf(schema: z.ZodType): Tool["inputSchema"] {
 
 /**
  * O corpo de erro do `ns rpc`, com o que o modelo precisa para se corrigir: input inválido lista os
- * campos aceitos, e erro interno diz que é do ns.
+ * campos aceitos, erro interno diz que é do ns, e cancelamento de pergunta aponta o campo que decide
+ * antes, mesmo quando a operação reescreveu a dica (o `new` diz que a branch foi criada).
  */
-function errorOf(error: unknown, schema: z.ZodType, logError: (error: unknown) => void): RpcErrorBody {
+function errorOf(error: unknown, tool: McpTool, schema: z.ZodType, logError: (error: unknown) => void): RpcErrorBody {
   const body = toErrorBody(error, logError);
   if (error instanceof RpcInputError) {
     const fields = Object.keys(inputSchemaOf(schema).properties ?? {});
     return fields.length ? { ...body, hint: `Campos aceitos: ${fields.join(", ")}.` } : body;
+  }
+  const hint = answerHint(tool);
+  if (body.category === "cancelado" && hint && !body.hint?.includes(hint)) {
+    return { ...body, hint: body.hint ? `${body.hint} ${hint}` : hint };
   }
   return body.category === "interno" ? { ...body, message: `Erro interno do ns: ${body.message}` } : body;
 }
