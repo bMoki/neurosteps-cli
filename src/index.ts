@@ -18,6 +18,7 @@ import {
   addCommand,
   pullCommand,
   depsCommand,
+  logsCommand,
   rpcCommand,
   mcpCommand,
 } from "./commands";
@@ -54,6 +55,7 @@ program
   .addCommand(rmCommand())
   .addCommand(pullCommand())
   .addCommand(depsCommand())
+  .addCommand(logsCommand())
   .addCommand(openCommand())
   .addCommand(closeCommand())
   .addCommand(doctorCommand())

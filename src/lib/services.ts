@@ -91,6 +91,11 @@ const ERROR_LINE = /\b(error|fatal|erro)\b|exception\b|\bfailed\b(?!\s*[=:]\s*0)
 // Cores e movimentos de cursor do terminal, que o `pipe-pane` grava junto com o texto.
 const ANSI = /\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07]*\x07/g;
 
+/** O texto do log sem os códigos de cor e de cursor do terminal. */
+export function stripTerminalCodes(text: string): string {
+  return text.replace(ANSI, "");
+}
+
 /**
  * A linha que resume por que o Serviço falhou: a última do log que fala em erro, ou a
  * última linha, se nenhuma fala. Só olha o fim do log, onde a falha fica.
@@ -99,7 +104,7 @@ export async function lastErrorLine(logFile: string): Promise<string | null> {
   const file = Bun.file(logFile);
   if (!(await file.exists())) return null;
   const tail = await file.slice(Math.max(0, file.size - 16_384)).text();
-  const lines = tail.replace(ANSI, "").split(/\r?\n|\r/).map((line) => line.trim()).filter(Boolean);
+  const lines = stripTerminalCodes(tail).split(/\r?\n|\r/).map((line) => line.trim()).filter(Boolean);
   const line = lines.findLast((candidate) => ERROR_LINE.test(candidate)) ?? lines.at(-1);
   return line ? line.slice(0, 240) : null;
 }

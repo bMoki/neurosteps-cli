@@ -38,7 +38,7 @@ describe("ns rpc: protocolo", () => {
 
     server.ready();
 
-    expect(out).toEqual([{ type: "ready", protocol: 1, ops: ["status", "prepare", "start", "stop", "new", "addRepo", "deps", "installDeps", "pull", "rmPreview", "rm", "dbOpen", "dbSnapshots", "dbSnapshot", "dbRestore", "dbRmSnapshot", "setNickname"] }]);
+    expect(out).toEqual([{ type: "ready", protocol: 1, ops: ["status", "prepare", "start", "stop", "new", "addRepo", "deps", "installDeps", "pull", "rmPreview", "rm", "dbOpen", "dbSnapshots", "dbSnapshot", "dbRestore", "dbRmSnapshot", "setNickname", "logs"] }]);
   });
 
   test("status devolve o resultado do núcleo correlacionado ao id, repassando o input e o progresso", async () => {
@@ -281,6 +281,30 @@ describe("ns rpc: protocolo", () => {
     expect(messagesOf("r3")[0]).toMatchObject({ type: "error", error: { category: "protocolo" } });
   });
 
+  test("logs repassa o input ao núcleo, com 200 linhas por padrão, e recusa serviço fora do Plano de serviços", async () => {
+    const calls: unknown[] = [];
+    const { send, settle, messagesOf } = startServer(createRpcOperations({
+      runLogs: async (input) => {
+        calls.push(input);
+        return { branch: input.branch, service: input.service, file: "/s/feat/backend.log", exists: true, lines: ["ok"], total: 1, truncated: false };
+      },
+    }));
+
+    send({ type: "op", id: "r1", op: "logs", input: { branch: "feat", service: "backend" } });
+    send({ type: "op", id: "r2", op: "logs", input: { branch: "feat", service: "frontend", lines: 5, grep: "error" } });
+    send({ type: "op", id: "r3", op: "logs", input: { branch: "feat", service: "db" } });
+    send({ type: "op", id: "r4", op: "logs", input: { branch: "feat", service: "backend", lines: 2001 } });
+    await settle();
+
+    expect(calls).toEqual([
+      { branch: "feat", service: "backend", lines: 200 },
+      { branch: "feat", service: "frontend", lines: 5, grep: "error" },
+    ]);
+    expect(messagesOf("r1")[0]).toMatchObject({ type: "result", result: { lines: ["ok"] } });
+    expect(messagesOf("r3")[0]).toMatchObject({ type: "error", error: { category: "protocolo" } });
+    expect(messagesOf("r4")[0]).toMatchObject({ type: "error", error: { category: "protocolo" } });
+  });
+
   test("addRepo inclui de novo um Repo numa branch que já existe", async () => {
     const calls: unknown[] = [];
     const { send, settle, out } = startServer(createRpcOperations({
@@ -430,8 +454,8 @@ describe("ns rpc: protocolo", () => {
     send({ type: "op", id: "r2", op: "toString" });
 
     expect(out).toEqual([
-      { type: "error", id: "r1", error: { category: "protocolo", message: "Operação desconhecida: 'deploy'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname." } },
-      { type: "error", id: "r2", error: { category: "protocolo", message: "Operação desconhecida: 'toString'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname." } },
+      { type: "error", id: "r1", error: { category: "protocolo", message: "Operação desconhecida: 'deploy'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname, logs." } },
+      { type: "error", id: "r2", error: { category: "protocolo", message: "Operação desconhecida: 'toString'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname, logs." } },
     ]);
   });
 

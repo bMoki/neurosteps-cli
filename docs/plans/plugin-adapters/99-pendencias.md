@@ -27,11 +27,6 @@ O protocolo não tem mensagem de cancelamento: uma operação iniciada só termi
 **`listBranches` devolve arquivos soltos como branches.**
 `ls -1` da pasta de worktrees inclui arquivos como `AGENTS.md` e `CLAUDE.md`. O `status` os ignora por não terem `.workspace.env`, mas eles aparecem nos eventos de progresso ("Lendo status de AGENTS.md...") e inflam o `total`. Listar só diretórios resolve.
 
-## Oportunidades que a fatia destrava
-
-**`ns logs <branch> <servico>`.**
-Com serviços escrevendo em arquivo, o adapter terminal ganha de graça algo que hoje não existe: ver o log do backend depois do fato, sem depender do scrollback da janela. (`ns db logs` é do banco, não dos serviços.) Não é escopo da fatia, mas é meia hora de trabalho depois da etapa [04](04-operacao-start.md).
-
 ## Fora de escopo por enquanto
 
 **Hooks de terceiro.**
