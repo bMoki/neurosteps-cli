@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { listSnapshotsAction, restoreAction, rmSnapshotAction, snapshotAction } from "../../commands/db";
+import { listSnapshotsAction, resetAction, restoreAction, rmSnapshotAction, snapshotAction } from "../../commands/db";
 import { SNAPSHOTS_DIR } from "../../lib/config";
 import { createSnapshotDeps } from "../fixtures/snapshots";
 
@@ -139,5 +139,53 @@ describe("ns db rm-snapshot", () => {
 
     expect((confirm.mock.calls[0] as any)[0]).toBe("Remover snapshot 'base' de feat-123?");
     expect(deps.volumeRm).not.toHaveBeenCalled();
+  });
+});
+
+describe("ns db reset", () => {
+  function resetDeps(confirm: () => Promise<boolean>) {
+    return {
+      readEnv: mock((_branch: string) => Promise.resolve({ DB_VOLUME: "myapp_db_feat-123", COMPOSE_PROJECT: "p", DB_CONTAINER: "c" } as any)),
+      dockerRunning: mock(() => Promise.resolve(true)),
+      volumeExists: mock(() => Promise.resolve(true)),
+      composeDown: mock(() => Promise.resolve()),
+      volumeRm: mock(() => Promise.resolve()),
+      volumeCreate: mock(() => Promise.resolve()),
+      volumeCopy: mock(() => Promise.resolve()),
+      composeUp: mock(() => Promise.resolve()),
+      waitPg: mock(() => Promise.resolve()),
+      confirm: mock(confirm),
+    };
+  }
+
+  test("pergunta antes e recria o banco pelo núcleo", async () => {
+    const deps = resetDeps(() => Promise.resolve(true));
+    captureStderr();
+
+    await resetAction("feat-123", false, deps);
+
+    expect((deps.confirm.mock.calls[0] as any)[0]).toBe("Isso vai APAGAR o volume de banco da branch 'feat-123' e reseedar a partir do original.");
+    expect(deps.volumeRm).toHaveBeenCalledWith("myapp_db_feat-123");
+  });
+
+  test("resposta não cancela sem mexer no banco", async () => {
+    const deps = resetDeps(() => Promise.resolve(false));
+    const lines = captureStderr();
+
+    await resetAction("feat-123", false, deps);
+
+    expect(deps.composeDown).not.toHaveBeenCalled();
+    expect(lines.join("\n")).toContain("Operação cancelada.");
+  });
+
+  test("dry-run mostra o volume e o semente sem perguntar", async () => {
+    const deps = resetDeps(() => Promise.resolve(true));
+    const lines = captureStderr();
+
+    await resetAction("feat-123", true, deps);
+
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(deps.composeDown).not.toHaveBeenCalled();
+    expect(lines.join("\n")).toContain("remover volume: myapp_db_feat-123");
   });
 });

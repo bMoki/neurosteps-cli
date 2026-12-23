@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
-import { type BranchStatus, type NsQuestion, type PrepareResult, type StatusResult, cancelado, naoEncontrado } from "../../core";
+import {
+  type BranchStatus,
+  type NsQuestion,
+  type PrepareResult,
+  type Snapshot,
+  type StatusResult,
+  cancelado,
+  naoEncontrado,
+} from "../../core";
 import { createMcpServer } from "../../mcp/server";
 import { type NsOperations, type RpcOperationDeps, createRpcOperations, unconfigured } from "../../rpc/operations";
 
@@ -75,7 +83,7 @@ const askingPrepare = (question: NsQuestion): Partial<RpcOperationDeps> => ({
 const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) => (result.content as Array<{ text: string }>)[0]!.text;
 
 describe("ns mcp: tools", () => {
-  test("lista as tools sem confirmação, com as annotations da tabela do plano", async () => {
+  test("lista as tools com as annotations da tabela do plano", async () => {
     const client = await withDeps({});
     const { tools } = await client.listTools();
 
@@ -94,6 +102,11 @@ describe("ns mcp: tools", () => {
       install_deps: [false, false, true, true],
       set_nickname: [false, false, true, false],
       snapshots: [true, undefined, true, false],
+      snapshot: [false, true, false, false],
+      restore: [false, true, true, false],
+      rm_snapshot: [false, true, false, false],
+      db_reset: [false, true, true, false],
+      rm: [false, true, false, false],
     });
     expect(tools.every((tool) => tool.description && tool.annotations?.title)).toBe(true);
   });
@@ -105,7 +118,7 @@ describe("ns mcp: tools", () => {
 
     expect(description("prepare")).toContain("Não põe nenhum Serviço no ar");
     expect(description("start")).toContain("Serviço que já atende na porta (subiu pelo terminal ou pela IDE) fica como está");
-    for (const name of ["new", "start", "prepare", "install_deps", "pull"]) {
+    for (const name of ["new", "start", "prepare", "install_deps", "pull", "db_reset"]) {
       expect(description(name)).toContain("consulte `status` antes de repetir");
     }
   });
@@ -478,5 +491,161 @@ describe("ns mcp: start", () => {
     expect(result.isError).toBe(true);
     expect(result.structuredContent).toMatchObject({ category: "pre-condicao", hint: "Instale com: brew install tmux" });
     expect(preparedBranch).toBe(false);
+  });
+});
+
+const SNAPSHOT: Snapshot = { branch: "NS-1433", name: "antes", ref: "NS-1433:antes", createdAt: "2026-12-20T13:30:00.000Z", volume: "vol-antes" };
+
+/** Os previews do registro e as operações destrutivas, que anotam em `calls` quando são chamadas. */
+function destructiveDeps(calls: string[]): Partial<RpcOperationDeps> {
+  return {
+    runRmPreview: async ({ branch }) => ({ branch, path: "/w/NS-1433", repos: ["backend", "frontend"], volume: "db-1433", uncommitted: [] }),
+    runDbSnapshots: async () => [{ branch: "NS-1433", orphan: false, snapshots: [SNAPSHOT] }],
+    runDbSnapshotFind: async () => SNAPSHOT,
+    runDbRestorePreview: async ({ branch }) => ({ branch, volume: "db-1433", snapshot: { ...SNAPSHOT, branch: "master", ref: "master:seed" } }),
+    runDbResetPreview: async ({ branch }) => ({ branch, volume: "db-1433", seedVolume: "seed-vol" }),
+    runRm: async ({ branch, purge = false }) => { calls.push("rm"); return { branch, purged: purge }; },
+    runDbRestore: async ({ branch }) => { calls.push("dbRestore"); return { branch, volume: "db-1433", snapshot: SNAPSHOT }; },
+    runDbRmSnapshot: async () => { calls.push("dbRmSnapshot"); return SNAPSHOT; },
+    runDbSnapshot: async () => { calls.push("dbSnapshot"); return SNAPSHOT; },
+    runDbReset: async ({ branch }) => { calls.push("dbReset"); return { branch, volume: "db-1433", seedVolume: "seed-vol" }; },
+  };
+}
+
+/** Cada tool destrutiva: input, operação, comando de terminal da dica e o que a pergunta precisa dizer. */
+const DESTRUCTIVE = [
+  ["rm", { branch: "NS-1433" }, "rm", "ns rm NS-1433", ["Remover a branch NS-1433?", "/w/NS-1433", "backend, frontend", "O banco (volume db-1433) fica", "o snapshot dela (NS-1433:antes) fica órfão"]],
+  ["restore", { branch: "NS-1433", ref: "master:seed" }, "dbRestore", "ns db restore NS-1433 master:seed", ["Restaurar o snapshot master:seed", "em NS-1433?", "(volume db-1433) é substituído e se perde"]],
+  ["rm_snapshot", { branch: "NS-1433", name: "antes" }, "dbRmSnapshot", "ns db rm-snapshot NS-1433 antes", ["Remover o snapshot NS-1433:antes", "volume vol-antes é apagado"]],
+  ["snapshot", { branch: "NS-1433", name: "antes", replace: true }, "dbSnapshot", "ns db snapshot NS-1433 antes", ["Substituir o snapshot NS-1433:antes", "O que ele guarda hoje se perde"]],
+  ["db_reset", { branch: "NS-1433" }, "dbReset", "ns db reset NS-1433", ["Recriar o banco de NS-1433?", "(volume db-1433) é apagado", "volume semente seed-vol"]],
+] as const;
+
+describe("ns mcp: tools destrutivas", () => {
+  test.each(DESTRUCTIVE)("%s sem elicitation no cliente: cancelado com o comando de terminal, e a operação não é chamada", async (name, args, _op, terminal) => {
+    const calls: string[] = [];
+    const client = await withDeps(destructiveDeps(calls));
+
+    const result = await client.callTool({ name, arguments: args });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ category: "cancelado", hint: `Pelo terminal, onde o ns pergunta ao humano: ${terminal}` });
+    expect(textOf(result)).toContain("sem elicitation");
+    expect(calls).toEqual([]);
+  });
+
+  test.each(DESTRUCTIVE)("%s recusada, cancelada ou aceita com não: cancelado, e a operação não é chamada", async (name, args) => {
+    const calls: string[] = [];
+    const answers: ElicitResult[] = [{ action: "decline" }, { action: "cancel" }, { action: "accept", content: { answer: false } }];
+    const client = await connect(createRpcOperations(destructiveDeps(calls)), { elicit: () => answers.shift()! });
+
+    for (let i = 0; i < 3; i++) {
+      const result = await client.callTool({ name, arguments: args });
+      expect(result.structuredContent).toMatchObject({ category: "cancelado", message: "Nada foi feito: o humano não confirmou." });
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test.each(DESTRUCTIVE)("%s aceita: a pergunta diz o que se perde, e a operação é chamada uma vez", async (name, args, op, _terminal, lost) => {
+    const calls: string[] = [];
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations(destructiveDeps(calls)), {
+      elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; },
+    });
+
+    const result = await client.callTool({ name, arguments: args });
+
+    expect(result.isError).toBeFalsy();
+    expect(calls).toEqual([op]);
+    expect(asked).toHaveLength(1);
+    for (const part of lost) expect(asked[0]).toContain(part);
+  });
+
+  test("snapshot sem replace não pergunta, nem com replace num nome que ainda não existe", async () => {
+    const calls: string[] = [];
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations({
+      ...destructiveDeps(calls),
+      runDbSnapshotFind: async ({ branch, name }) => { throw naoEncontrado(`Snapshot '${branch}:${name}' não encontrado`); },
+    }), { elicit: (message) => { asked.push(message); return { action: "decline" }; } });
+
+    await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "antes" } });
+    await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "novo", replace: true } });
+
+    expect(asked).toEqual([]);
+    expect(calls).toEqual(["dbSnapshot", "dbSnapshot"]);
+  });
+
+  test("a operação recebe o snapshot que o humano confirmou, não `latest` resolvido de novo depois", async () => {
+    const received: unknown[] = [];
+    const client = await connect(createRpcOperations({
+      ...destructiveDeps([]),
+      runDbRestore: async (input) => { received.push(input); return { branch: input.branch, volume: "db-1433", snapshot: SNAPSHOT }; },
+      runDbRmSnapshot: async (input) => { received.push(input); return SNAPSHOT; },
+    }), { elicit: () => ({ action: "accept", content: { answer: true } }) });
+
+    await client.callTool({ name: "restore", arguments: { branch: "NS-1433", ref: "master:latest" } });
+    await client.callTool({ name: "rm_snapshot", arguments: { branch: "NS-1433", name: "latest" } });
+
+    expect(received).toEqual([{ branch: "NS-1433", ref: "master:seed" }, { branch: "NS-1433", name: "antes" }]);
+  });
+
+  test("snapshot com replace num nome que não existe segue sem replace: um de mesmo nome criado depois vira conflito", async () => {
+    const received: unknown[] = [];
+    const client = await connect(createRpcOperations({
+      ...destructiveDeps([]),
+      runDbSnapshotFind: async ({ branch, name }) => { throw naoEncontrado(`Snapshot '${branch}:${name}' não encontrado`); },
+      runDbSnapshot: async (input) => { received.push(input); return SNAPSHOT; },
+    }), { elicit: () => ({ action: "accept", content: { answer: true } }) });
+
+    await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "novo", replace: true } });
+
+    expect(received).toEqual([{ branch: "NS-1433", name: "novo", replace: false }]);
+  });
+
+  test("rm com purge diz que o banco e os snapshots vão junto, e a dica traz o --purge", async () => {
+    const calls: string[] = [];
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations(destructiveDeps(calls)), {
+      elicit: (message) => { asked.push(message); return { action: "decline" }; },
+    });
+
+    const result = await client.callTool({ name: "rm", arguments: { branch: "NS-1433", purge: true } });
+
+    expect(asked[0]).toContain("Com purge, também o banco (volume db-1433) e o snapshot dela (NS-1433:antes), sem volta.");
+    expect(result.structuredContent).toMatchObject({ hint: "Pelo terminal, onde o ns pergunta ao humano: ns rm NS-1433 --purge" });
+  });
+
+  test("rm com alterações não commitadas recusa sem perguntar", async () => {
+    const calls: string[] = [];
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations({
+      ...destructiveDeps(calls),
+      runRmPreview: async ({ branch }) => ({ branch, path: "/w/NS-1433", repos: ["backend"], volume: "db", uncommitted: [{ repo: "backend", files: ["A.java"] }] }),
+    }), { elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; } });
+
+    const result = await client.callTool({ name: "rm", arguments: { branch: "NS-1433" } });
+
+    expect(result.structuredContent).toMatchObject({ category: "pre-condicao" });
+    expect(textOf(result)).toContain("alterações não commitadas em backend (1 arquivo)");
+    expect(asked).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  test("erro do preview volta como está, sem perguntar; input inválido, com os campos da tool", async () => {
+    const calls: string[] = [];
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations({
+      ...destructiveDeps(calls),
+      runDbResetPreview: async ({ branch }) => { throw naoEncontrado(`Branch '${branch}' não encontrada`); },
+    }), { elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; } });
+
+    const missing = await client.callTool({ name: "db_reset", arguments: { branch: "sumiu" } });
+    const invalid = await client.callTool({ name: "restore", arguments: { branch: "NS-1433" } });
+
+    expect(missing.structuredContent).toMatchObject({ category: "nao-encontrado" });
+    expect(invalid.structuredContent).toMatchObject({ category: "protocolo", hint: "Campos aceitos: branch, ref." });
+    expect(asked).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

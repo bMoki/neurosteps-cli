@@ -12,6 +12,7 @@ export {
   preCondicao,
   ferramentaExterna,
   cancelado,
+  nullIfNotFound,
 } from "./errors";
 
 export type { NsContext, NsProgressEvent, NsQuestion } from "./context";
@@ -79,6 +80,9 @@ export type {
   SnapshotGroup,
 } from "./operations/snapshot";
 export { runDbRestore, runDbRestorePreview, runDbRmSnapshot, runDbSnapshot, runDbSnapshotFind, runDbSnapshots, snapshotFile } from "./operations/snapshot";
+
+export type { DbResetDeps, DbResetInput, DbResetPreview } from "./operations/db-reset";
+export { runDbReset, runDbResetPreview } from "./operations/db-reset";
 
 export type { NicknameDeps, SetNicknameInput, SetNicknameResult } from "./operations/nickname";
 export { NICKNAME_MAX_LENGTH, normalizeNickname, readNickname, runSetNickname } from "./operations/nickname";

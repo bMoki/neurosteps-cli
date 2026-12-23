@@ -34,6 +34,9 @@ O `grep` é uma expressão regular de quem chama, aplicada ao log inteiro. Uma e
 **Autocomplete do Serviço no `ns logs`.**
 O autocomplete completa a branch, mas não o segundo argumento (`backend`, `frontend`, ...). Os scripts de completion só sabem de comando seguido de branch.
 
+**Snapshot tirado depois do sim no `rm` com `purge`.**
+A pergunta lista os snapshots da branch, mas o `rm` apaga os que houver na hora. Um snapshot tirado enquanto o humano lê a pergunta vai junto sem ter sido mostrado. Fechar exige o núcleo receber a lista confirmada; risco baixo com um usuário só.
+
 **Avaliação automatizada.**
 A bateria de [03](03-avaliacao.md) é manual. Automatizar só vale se as descrições mudarem com frequência.
 

@@ -38,7 +38,7 @@ describe("ns rpc: protocolo", () => {
 
     server.ready();
 
-    expect(out).toEqual([{ type: "ready", protocol: 1, ops: ["status", "prepare", "start", "stop", "new", "addRepo", "deps", "installDeps", "pull", "rmPreview", "rm", "dbOpen", "dbSnapshots", "dbSnapshot", "dbRestore", "dbRmSnapshot", "setNickname", "logs"] }]);
+    expect(out).toEqual([{ type: "ready", protocol: 1, ops: ["status", "prepare", "start", "stop", "new", "addRepo", "deps", "installDeps", "pull", "rmPreview", "rm", "dbOpen", "dbSnapshots", "dbSnapshot", "dbSnapshotFind", "dbRestorePreview", "dbRestore", "dbRmSnapshot", "dbResetPreview", "dbReset", "setNickname", "logs"] }]);
   });
 
   test("status devolve o resultado do núcleo correlacionado ao id, repassando o input e o progresso", async () => {
@@ -427,6 +427,32 @@ describe("ns rpc: protocolo", () => {
     expect(messagesOf("r5")[0]).toMatchObject({ type: "error", error: { category: "protocolo" } });
   });
 
+  test("previews e Recriar o banco repassam o input, sem confirmação no registro", async () => {
+    const calls: unknown[] = [];
+    const snapshot = { branch: "feat", name: "s", ref: "feat:s", createdAt: "2026-11-05T10:00:00.000Z", volume: "v" };
+    const reset = { branch: "feat", volume: "db", seedVolume: "seed" };
+    const { send, settle, out } = startServer(createRpcOperations({
+      runDbSnapshotFind: async (input) => { calls.push(["dbSnapshotFind", input]); return snapshot; },
+      runDbRestorePreview: async (input) => { calls.push(["dbRestorePreview", input]); return { branch: input.branch, volume: "db", snapshot }; },
+      runDbResetPreview: async (input) => { calls.push(["dbResetPreview", input]); return reset; },
+      runDbReset: async (input) => { calls.push(["dbReset", input]); return reset; },
+    }));
+
+    send({ type: "op", id: "r1", op: "dbSnapshotFind", input: { branch: "feat", name: "latest" } });
+    send({ type: "op", id: "r2", op: "dbRestorePreview", input: { branch: "feat", ref: "master:seed" } });
+    send({ type: "op", id: "r3", op: "dbResetPreview", input: { branch: "feat" } });
+    send({ type: "op", id: "r4", op: "dbReset", input: { branch: "feat" } });
+    await settle();
+
+    expect(calls).toEqual([
+      ["dbSnapshotFind", { branch: "feat", name: "latest" }],
+      ["dbRestorePreview", { branch: "feat", ref: "master:seed" }],
+      ["dbResetPreview", { branch: "feat" }],
+      ["dbReset", { branch: "feat" }],
+    ]);
+    expect(out).toContainEqual({ type: "result", id: "r4", result: reset });
+  });
+
   test("linha que não é JSON vira erro de protocolo sem id e o servidor segue atendendo", async () => {
     const { server, send, settle, out } = startServer(createRpcOperations({ runStatus: async () => STATUS }));
 
@@ -454,8 +480,8 @@ describe("ns rpc: protocolo", () => {
     send({ type: "op", id: "r2", op: "toString" });
 
     expect(out).toEqual([
-      { type: "error", id: "r1", error: { category: "protocolo", message: "Operação desconhecida: 'deploy'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname, logs." } },
-      { type: "error", id: "r2", error: { category: "protocolo", message: "Operação desconhecida: 'toString'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbRestore, dbRmSnapshot, setNickname, logs." } },
+      { type: "error", id: "r1", error: { category: "protocolo", message: "Operação desconhecida: 'deploy'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbSnapshotFind, dbRestorePreview, dbRestore, dbRmSnapshot, dbResetPreview, dbReset, setNickname, logs." } },
+      { type: "error", id: "r2", error: { category: "protocolo", message: "Operação desconhecida: 'toString'.", hint: "Operações disponíveis: status, prepare, start, stop, new, addRepo, deps, installDeps, pull, rmPreview, rm, dbOpen, dbSnapshots, dbSnapshot, dbSnapshotFind, dbRestorePreview, dbRestore, dbRmSnapshot, dbResetPreview, dbReset, setNickname, logs." } },
     ]);
   });
 
