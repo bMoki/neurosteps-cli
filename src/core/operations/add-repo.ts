@@ -20,7 +20,7 @@ import {
   localBranchExists,
   removeWorktree,
 } from "../../lib/git";
-import { getNextPort } from "../../lib/ports";
+import { allocateOptionalRepoPort } from "../../lib/ports";
 import { copyTemplate } from "../../lib/templates";
 import { exec, execChecked } from "../../lib/shell";
 import { ensureWorkspaceBootstrap } from "../../lib/bootstrap";
@@ -78,7 +78,7 @@ const defaultDeps: AddRepoDeps = {
   localBranch: createLocalBranch,
   worktree: createWorktree,
   removeWorktree,
-  allocatePort: (base) => getNextPort(base),
+  allocatePort: allocateOptionalRepoPort,
   shell: execChecked,
   exists: pathExists,
   ensureBootstrap: ensureWorkspaceBootstrap,

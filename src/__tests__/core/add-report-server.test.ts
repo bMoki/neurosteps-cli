@@ -1,4 +1,5 @@
-import { describe, expect, mock, test } from "bun:test";
+import { describe, expect, mock, spyOn, test } from "bun:test";
+import * as fs from "fs";
 import { createSilentContext, runAddRepo } from "../../core";
 import { createShellResult } from "../setup";
 
@@ -78,6 +79,22 @@ describe("runAddRepo report-server", () => {
     await runAddRepo({ branch: "NS-927", repo: "report-server", base: "develop" }, createSilentContext(), deps);
 
     expect(deps.localBranch).toHaveBeenCalledWith(expect.any(String), "NS-927", "origin/develop");
+  });
+
+  test("skips the port another branch recorded, even with nobody listening on it", async () => {
+    const { allocatePort: _, ...deps } = createDeps();
+    const originalSpawnSync = Bun.spawnSync;
+    Bun.spawnSync = mock((cmd: string[]) =>
+      cmd[0] === "ls" ? { exitCode: 0, stdout: new TextEncoder().encode("master\n") } : { exitCode: 1, stderr: new Uint8Array() }) as any;
+    const readFileSpy = spyOn(fs, "readFileSync").mockImplementation((() => 'REPORT_SERVER_PORT="3030"\n') as any);
+    try {
+      await runAddRepo({ branch: "NS-927", repo: "report-server" }, createSilentContext(), deps);
+    } finally {
+      readFileSpy.mockRestore();
+      Bun.spawnSync = originalSpawnSync;
+    }
+
+    expect(deps.writeText).toHaveBeenCalledWith(expect.stringContaining(".workspace.env"), expect.stringContaining('REPORT_SERVER_PORT="3031"'));
   });
 
   test("uses requested report-server port", async () => {
