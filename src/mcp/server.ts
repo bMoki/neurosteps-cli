@@ -111,11 +111,8 @@ async function askHuman(call: ToolCall, question: NsQuestion): Promise<boolean> 
     .elicitInput(
       {
         message: question.message,
-        requestedSchema: {
-          type: "object",
-          properties: { answer: { type: "boolean", title: "Sim", default: question.default } },
-          required: ["answer"],
-        },
+        // Sem campos: o cliente já mostra aceitar e recusar, que são o sim e o não.
+        requestedSchema: { type: "object", properties: {} },
       },
       { relatedRequestId: extra.requestId, timeout: ELICITATION_TIMEOUT_MS, signal },
     )
@@ -124,7 +121,7 @@ async function askHuman(call: ToolCall, question: NsQuestion): Promise<boolean> 
       return undefined;
     });
   if (!answer) return unanswered(question);
-  if (answer.action === "accept") return answer.content?.answer === true;
+  if (answer.action === "accept") return true;
   if (answer.action === "decline") return false;
   throw cancelado(`Cancelado pelo humano: "${question.message}".`);
 }

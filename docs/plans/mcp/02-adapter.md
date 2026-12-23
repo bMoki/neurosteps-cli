@@ -62,8 +62,8 @@ O `ctx.ask` do núcleo (hoje só a instalação de dependências no `prepare`) t
 
 Decidido no ticket #7, para o `ctx.ask`:
 
-- A elicitation é um formulário com um campo booleano `answer` ("Sim"), com o `default` da pergunta.
-- `accept` devolve o campo; `decline` vale não; `cancel` é `cancelado`, com a dica do campo que decide antes.
+- A elicitation é um formulário sem campos (o `default` da pergunta só vale quando não há resposta): `accept` vale sim, `decline` vale não, e `cancel` é `cancelado`, com a dica do campo que decide antes. Até a avaliação do ticket #10 havia um campo booleano `answer` ("Sim"), mas no Claude Code do terminal ele aparecia como um item a mais, em inglês, ao lado dos botões Accept e Decline, que já são o sim e o não.
+- A mensagem das tools destrutivas tem no máximo três linhas: a pergunta numa linha curta e, abaixo, até dois itens com o que se perde. O Claude Code do terminal não quebra linhas longas e esconde o que passa de três linhas ("2 more lines…", sem como abrir). Uma frase única cortava o que se perde; cinco linhas escondiam as duas últimas.
 - Sem resposta em 10 minutos (o timeout padrão do SDK, 60 s, é curto para um humano), ou com falha da elicitation, vale o `whenUnavailable`, como num cliente sem elicitation.
 
 ## Progresso e interrupção

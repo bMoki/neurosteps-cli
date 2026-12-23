@@ -7,8 +7,10 @@ Volta: [00-visao-geral.md](00-visao-geral.md)
 Configuração por usuário, porque o `ns` é global (`~/.local/bin/ns`) e o agente precisa dele em qualquer worktree:
 
 ```bash
-claude mcp add --scope user ns -- ns mcp
+claude mcp add --scope user ns -e PATH="$(fish -lc 'string join : $PATH')" -- ~/.local/bin/ns mcp
 ```
+
+O caminho absoluto e o `PATH` do login shell fazem falta porque o Claude Code aberto pelo Thalamus herda só `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`. Sem eles, o servidor não sobe (`ENOENT` ao reconectar) ou não acha `tmux`, `git`, `bun` e `mvn`. Se o `PATH` do shell mudar, rode o comando de novo.
 
 Depois de `bun run install-global`, reiniciar as sessões do Claude Code para pegar o binário novo.
 

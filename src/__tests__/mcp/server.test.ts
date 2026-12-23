@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
+import { type ElicitRequest, ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   type BranchStatus,
   type NsQuestion,
@@ -18,14 +18,14 @@ interface ConnectOptions {
   logError?: (error: unknown) => void;
   closing?: AbortSignal;
   /** Responde as elicitations como o humano; sem ele, o cliente não declara elicitation. */
-  elicit?: (message: string) => ElicitResult | Promise<ElicitResult>;
+  elicit?: (request: ElicitRequest["params"]) => ElicitResult | Promise<ElicitResult>;
 }
 
 async function connect(operations: NsOperations, options: ConnectOptions = {}) {
   const { elicit, ...deps } = options;
   const server = createMcpServer(operations, { version: "9.9.9", ...deps });
   const client = new Client({ name: "teste", version: "0" }, { capabilities: elicit ? { elicitation: {} } : {} });
-  if (elicit) client.setRequestHandler(ElicitRequestSchema, (request) => elicit(request.params.message));
+  if (elicit) client.setRequestHandler(ElicitRequestSchema, (request) => elicit(request.params));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return client;
@@ -319,20 +319,20 @@ describe("ns mcp: progresso", () => {
 });
 
 describe("ns mcp: perguntas", () => {
-  test("ctx.ask vira elicitation de sim/não, e a resposta chega ao núcleo", async () => {
-    const asked: string[] = [];
+  test("ctx.ask vira elicitation sem campos, em que aceitar e recusar são o sim e o não, e a resposta chega ao núcleo", async () => {
+    const asked: ElicitRequest["params"][] = [];
     const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), {
-      elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: false } }; },
+      elicit: (request) => { asked.push(request); return { action: "decline" }; },
     });
 
     const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
 
-    expect(asked).toEqual([INSTALL_DEPS.message]);
+    expect(asked).toEqual([expect.objectContaining({ message: INSTALL_DEPS.message, requestedSchema: { type: "object", properties: {} } })]);
     expect(result.structuredContent).toMatchObject({ depsInstalled: [] });
   });
 
-  test("aceita com sim instala; recusada vale não", async () => {
-    const answers: ElicitResult[] = [{ action: "accept", content: { answer: true } }, { action: "decline" }];
+  test("aceita instala; recusada vale não", async () => {
+    const answers: ElicitResult[] = [{ action: "accept" }, { action: "decline" }];
     const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), { elicit: () => answers.shift()! });
 
     const accepted = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
@@ -404,11 +404,11 @@ describe("ns mcp: perguntas", () => {
     expect((await call).structuredContent).toMatchObject({ depsInstalled: ["frontend"] });
   });
 
-  test("resposta de elicitation fora do schema vai para o log e vale o whenUnavailable", async () => {
+  test("elicitation que falha no cliente vai para o log e vale o whenUnavailable", async () => {
     const logged: unknown[] = [];
     const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), {
       logError: (error) => logged.push(error),
-      elicit: () => ({ action: "accept", content: { answer: "talvez" } }),
+      elicit: () => { throw new Error("sem tela para perguntar"); },
     });
 
     const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
@@ -514,7 +514,7 @@ function destructiveDeps(calls: string[]): Partial<RpcOperationDeps> {
 
 /** Cada tool destrutiva: input, operação, comando de terminal da dica e o que a pergunta precisa dizer. */
 const DESTRUCTIVE = [
-  ["rm", { branch: "NS-1433" }, "rm", "ns rm NS-1433", ["Remover a branch NS-1433?", "/w/NS-1433", "backend, frontend", "O banco (volume db-1433) fica", "o snapshot dela (NS-1433:antes) fica órfão"]],
+  ["rm", { branch: "NS-1433" }, "rm", "ns rm NS-1433", ["Remover a branch NS-1433?", "branches locais (backend, frontend)", "O banco (volume db-1433) fica", "o snapshot dela (NS-1433:antes) fica órfão"]],
   ["restore", { branch: "NS-1433", ref: "master:seed" }, "dbRestore", "ns db restore NS-1433 master:seed", ["Restaurar o snapshot master:seed", "em NS-1433?", "(volume db-1433) é substituído e se perde"]],
   ["rm_snapshot", { branch: "NS-1433", name: "antes" }, "dbRmSnapshot", "ns db rm-snapshot NS-1433 antes", ["Remover o snapshot NS-1433:antes", "volume vol-antes é apagado"]],
   ["snapshot", { branch: "NS-1433", name: "antes", replace: true }, "dbSnapshot", "ns db snapshot NS-1433 antes", ["Substituir o snapshot NS-1433:antes", "O que ele guarda hoje se perde"]],
@@ -534,23 +534,23 @@ describe("ns mcp: tools destrutivas", () => {
     expect(calls).toEqual([]);
   });
 
-  test.each(DESTRUCTIVE)("%s recusada, cancelada ou aceita com não: cancelado, e a operação não é chamada", async (name, args) => {
+  test.each(DESTRUCTIVE)("%s recusada ou cancelada: cancelado, e a operação não é chamada", async (name, args) => {
     const calls: string[] = [];
-    const answers: ElicitResult[] = [{ action: "decline" }, { action: "cancel" }, { action: "accept", content: { answer: false } }];
+    const answers: ElicitResult[] = [{ action: "decline" }, { action: "cancel" }];
     const client = await connect(createRpcOperations(destructiveDeps(calls)), { elicit: () => answers.shift()! });
 
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.structuredContent).toMatchObject({ category: "cancelado", message: "Nada foi feito: o humano não confirmou." });
     }
     expect(calls).toEqual([]);
   });
 
-  test.each(DESTRUCTIVE)("%s aceita: a pergunta diz o que se perde, e a operação é chamada uma vez", async (name, args, op, _terminal, lost) => {
+  test.each(DESTRUCTIVE)("%s aceita: a pergunta diz o que se perde em até três linhas, e a operação é chamada uma vez", async (name, args, op, _terminal, lost) => {
     const calls: string[] = [];
     const asked: string[] = [];
     const client = await connect(createRpcOperations(destructiveDeps(calls)), {
-      elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; },
+      elicit: ({ message }) => { asked.push(message); return { action: "accept" }; },
     });
 
     const result = await client.callTool({ name, arguments: args });
@@ -558,6 +558,7 @@ describe("ns mcp: tools destrutivas", () => {
     expect(result.isError).toBeFalsy();
     expect(calls).toEqual([op]);
     expect(asked).toHaveLength(1);
+    expect(asked[0]!.split("\n").length).toBeLessThanOrEqual(3);
     for (const part of lost) expect(asked[0]).toContain(part);
   });
 
@@ -567,7 +568,7 @@ describe("ns mcp: tools destrutivas", () => {
     const client = await connect(createRpcOperations({
       ...destructiveDeps(calls),
       runDbSnapshotFind: async ({ branch, name }) => { throw naoEncontrado(`Snapshot '${branch}:${name}' não encontrado`); },
-    }), { elicit: (message) => { asked.push(message); return { action: "decline" }; } });
+    }), { elicit: ({ message }) => { asked.push(message); return { action: "decline" }; } });
 
     await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "antes" } });
     await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "novo", replace: true } });
@@ -582,7 +583,7 @@ describe("ns mcp: tools destrutivas", () => {
       ...destructiveDeps([]),
       runDbRestore: async (input) => { received.push(input); return { branch: input.branch, volume: "db-1433", snapshot: SNAPSHOT }; },
       runDbRmSnapshot: async (input) => { received.push(input); return SNAPSHOT; },
-    }), { elicit: () => ({ action: "accept", content: { answer: true } }) });
+    }), { elicit: () => ({ action: "accept" }) });
 
     await client.callTool({ name: "restore", arguments: { branch: "NS-1433", ref: "master:latest" } });
     await client.callTool({ name: "rm_snapshot", arguments: { branch: "NS-1433", name: "latest" } });
@@ -596,7 +597,7 @@ describe("ns mcp: tools destrutivas", () => {
       ...destructiveDeps([]),
       runDbSnapshotFind: async ({ branch, name }) => { throw naoEncontrado(`Snapshot '${branch}:${name}' não encontrado`); },
       runDbSnapshot: async (input) => { received.push(input); return SNAPSHOT; },
-    }), { elicit: () => ({ action: "accept", content: { answer: true } }) });
+    }), { elicit: () => ({ action: "accept" }) });
 
     await client.callTool({ name: "snapshot", arguments: { branch: "NS-1433", name: "novo", replace: true } });
 
@@ -607,7 +608,7 @@ describe("ns mcp: tools destrutivas", () => {
     const calls: string[] = [];
     const asked: string[] = [];
     const client = await connect(createRpcOperations(destructiveDeps(calls)), {
-      elicit: (message) => { asked.push(message); return { action: "decline" }; },
+      elicit: ({ message }) => { asked.push(message); return { action: "decline" }; },
     });
 
     const result = await client.callTool({ name: "rm", arguments: { branch: "NS-1433", purge: true } });
@@ -622,7 +623,7 @@ describe("ns mcp: tools destrutivas", () => {
     const client = await connect(createRpcOperations({
       ...destructiveDeps(calls),
       runRmPreview: async ({ branch }) => ({ branch, path: "/w/NS-1433", repos: ["backend"], volume: "db", uncommitted: [{ repo: "backend", files: ["A.java"] }] }),
-    }), { elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; } });
+    }), { elicit: ({ message }) => { asked.push(message); return { action: "accept" }; } });
 
     const result = await client.callTool({ name: "rm", arguments: { branch: "NS-1433" } });
 
@@ -638,7 +639,7 @@ describe("ns mcp: tools destrutivas", () => {
     const client = await connect(createRpcOperations({
       ...destructiveDeps(calls),
       runDbResetPreview: async ({ branch }) => { throw naoEncontrado(`Branch '${branch}' não encontrada`); },
-    }), { elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: true } }; } });
+    }), { elicit: ({ message }) => { asked.push(message); return { action: "accept" }; } });
 
     const missing = await client.callTool({ name: "db_reset", arguments: { branch: "sumiu" } });
     const invalid = await client.callTool({ name: "restore", arguments: { branch: "NS-1433" } });

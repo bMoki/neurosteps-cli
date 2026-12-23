@@ -46,5 +46,5 @@ O motivo de um input inválido vem do Zod, em inglês ("Invalid option: expected
 **`prepare` não avisa de dependências da master que divergem.**
 Achado na verificação do ticket #7, com a NS-1599. O `prepare` só pergunta ao reaproveitar o `node_modules` da master num Repo que não tem nenhum; uma cópia antiga que já existe e diverge do que a branch declara passa calada, e só o `deps` mostra `da-master-divergentes`. É do núcleo, não do adapter: vale também para o terminal e o Thalamus. Resolver no `prepare` (perguntar ou listar em `depsMissing` com motivo `divergente`) quando incomodar.
 
-**PATH do `ns mcp` quando o Claude Code não vem de um shell.**
-O servidor herda o ambiente do Claude Code. Aberto pelo terminal, o PATH é o do fish e tem o `portless` (do nvm) e o `tmux`; num ambiente sem ele (no teste do ticket #7, o sandbox), o `start` sobe o banco e falha em "portless não encontrado". Conferir no ticket #10 se o app desktop do Claude Code passa o PATH do shell; se não, documentar o `env` no `claude mcp add` em [04](04-ambiente.md).
+**Report-server Rodando em branch que não o subiu.**
+Achado na avaliação do ticket #10. A porta do report-server é a mesma (3030) em várias branches, e o `status` identifica o Serviço pela porta: com o report-server da master no ar, a NS-1201 e a NS-1640 também aparecem com ele Rodando. É do núcleo e vale para o terminal e o Thalamus. Resolver alocando uma porta por branch, como os outros Serviços, ou conferindo o diretório do processo na porta.
