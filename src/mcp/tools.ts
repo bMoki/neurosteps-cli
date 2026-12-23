@@ -206,7 +206,10 @@ export const MCP_TOOLS: McpTool[] = [
         // Sem o que substituir, segue sem `replace`: um snapshot de mesmo nome criado depois vira `conflito`, não é sobrescrito.
         if (!existing) return { input: { ...input, replace: false } };
         return {
-          question: `Substituir o snapshot ${existing.ref}, de ${formatDateTime(existing.createdAt)}, pelo banco atual de ${branch}? O que ele guarda hoje se perde.`,
+          question: confirmQuestion(`Substituir o snapshot ${existing.ref}?`, [
+            `Tirado em ${formatDateTime(existing.createdAt)}; o banco atual de ${branch} vai no lugar dele.`,
+            "O que ele guarda hoje se perde.",
+          ]),
           input,
         };
       },
@@ -227,7 +230,10 @@ export const MCP_TOOLS: McpTool[] = [
       preview: async ({ branch, ref }, operations, ctx) => {
         const { volume, snapshot } = (await operations.dbRestorePreview({ branch, ref }, ctx)) as DbRestorePreview;
         return {
-          question: `Restaurar o snapshot ${snapshot.ref}, de ${formatDateTime(snapshot.createdAt)}, em ${branch}? O banco atual de ${branch} (volume ${volume}) é substituído e se perde.`,
+          question: confirmQuestion(`Restaurar o snapshot ${snapshot.ref} em ${branch}?`, [
+            `Snapshot tirado em ${formatDateTime(snapshot.createdAt)}.`,
+            `O banco atual de ${branch} (volume ${volume}) é substituído e se perde.`,
+          ]),
           input: { branch, ref: snapshot.ref },
         };
       },
@@ -247,7 +253,10 @@ export const MCP_TOOLS: McpTool[] = [
       preview: async ({ branch, name }, operations, ctx) => {
         const snapshot = (await operations.dbSnapshotFind({ branch, name }, ctx)) as Snapshot;
         return {
-          question: `Remover o snapshot ${snapshot.ref}, de ${formatDateTime(snapshot.createdAt)}? O volume ${snapshot.volume} é apagado, sem volta.`,
+          question: confirmQuestion(`Remover o snapshot ${snapshot.ref}?`, [
+            `Tirado em ${formatDateTime(snapshot.createdAt)}.`,
+            `O volume ${snapshot.volume} é apagado, sem volta.`,
+          ]),
           input: { branch, name: snapshot.name },
         };
       },
@@ -269,7 +278,10 @@ export const MCP_TOOLS: McpTool[] = [
       preview: async (input, operations, ctx) => {
         const { volume, seedVolume } = (await operations.dbResetPreview({ branch: input.branch }, ctx)) as DbResetPreview;
         return {
-          question: `Recriar o banco de ${input.branch}? O banco atual (volume ${volume}) é apagado e volta como cópia do volume semente ${seedVolume}. Os snapshots da branch ficam.`,
+          question: confirmQuestion(`Recriar o banco de ${input.branch}?`, [
+            `O banco atual (volume ${volume}) é apagado e volta como cópia do volume semente ${seedVolume}.`,
+            "Os snapshots da branch ficam.",
+          ]),
           input,
         };
       },
@@ -306,7 +318,15 @@ function rmQuestion(preview: RmPreview, snapshots: Snapshot[], purge: boolean): 
   const database = purge
     ? `Com purge, também o banco (volume ${preview.volume})${listed && ` e ${listed}`}, sem volta.`
     : `O banco (volume ${preview.volume}) fica${listed && `, e ${listed} ${refs.length === 1 ? "fica órfão" : "ficam órfãos"}`}.`;
-  return `Remover a branch ${preview.branch}? Saem a pasta ${preview.path}, as worktrees e as branches locais de ${preview.repos.join(", ")}, e os logs. ${database}`;
+  return confirmQuestion(`Remover a branch ${preview.branch}?`, [
+    `Saem a pasta, as worktrees, as branches locais (${preview.repos.join(", ")}) e os logs.`,
+    database,
+  ]);
+}
+
+/** A pergunta numa linha curta e até dois itens curtos com o que se perde: o porquê está em docs/plans/mcp/02-adapter.md. */
+function confirmQuestion(title: string, consequences: [string] | [string, string]): string {
+  return [title, ...consequences.map((line) => `- ${line}`)].join("\n");
 }
 
 /** Dia e hora de uma data ISO, como o humano lê. */

@@ -87,6 +87,16 @@ bun test
 
 Operações migradas para o núcleo (ADR 0002) não têm action: a lógica fica em `src/core/operations/<nome>.ts`, com testes em `src/__tests__/core/`, e o comando só a apresenta. Para servi-la no `ns rpc`, registre-a em `src/rpc/operations.ts`.
 
+Para servi-la também no `ns mcp` (ADR 0004), depois de registrada no `ns rpc`, acrescente uma entrada em `MCP_TOOLS` (`src/mcp/tools.ts`). O input da tool é o schema da operação no registro, sem cópia.
+- `name`: snake_case.
+- `description`: em português, com o vocabulário do `CONTEXT.md`. Diga quando usar, o que não faz e para qual tool ir no lugar.
+- `annotations`: `READ_ONLY`, `mutating(...)` ou `destructive(...)`.
+- `projection`, opcional: tira campos ou muda o formato, nunca calcula dado novo.
+- `answeredBy`: quando a operação pergunta algo que um campo do input pode responder antes.
+- `confirm`: obrigatória quando a operação apaga dado. Sem ela, a tool destrutiva não pergunta ao humano. A pergunta sai de um preview do registro e fixa o input que o humano viu.
+
+Cubra a tool nos testes de contrato em `src/__tests__/mcp/server.test.ts`.
+
 ## Tickets
 
 Os tickets são as issues do `bMoki/neurosteps-cli` (`gh issue list -R bMoki/neurosteps-cli`), com a mesma regra do Thalamus:

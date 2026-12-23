@@ -304,7 +304,7 @@ ns rm minha-branch --force
 | `ns status <branch>` | Mostra detalhes de uma branch. | Inclui portas, DB e aliases. |
 | `ns status --all` | Mostra detalhes de todas as branches. | Mais verboso. |
 | `ns rpc` | Serve as operações do núcleo em NDJSON pelo stdin/stdout, entre elas `status`, `prepare`, `start`, `stop` e `logs`. | Usado pelo Thalamus e outros adapters. O `start` exige tmux. Protocolo na [ADR 0003](docs/adr/0003-ns-rpc-adapter-stdio.md). |
-| `ns mcp` | Servidor MCP pelo stdin/stdout, para agentes como o Claude Code. Serve as tools de leitura (`status`, `logs`, `deps`, `snapshots`), as operações sem confirmação (`prepare`, `start`, `stop`, `new`, `pull` e outras) e as destrutivas (`rm`, `restore`, `rm_snapshot`, `snapshot` com `replace`, `db_reset`), que o próprio `ns mcp` confirma com o humano antes, mostrando o que se perde. Cliente sem elicitation não faz as destrutivas. | Instale com `claude mcp add --scope user ns -- ns mcp`. Decisão na [ADR 0004](docs/adr/0004-ns-mcp-adapter.md). |
+| `ns mcp` | Servidor MCP pelo stdin/stdout, para agentes como o Claude Code. Serve as tools de leitura (`status`, `logs`, `deps`, `snapshots`), as operações sem confirmação (`prepare`, `start`, `stop`, `new`, `pull` e outras) e as destrutivas (`rm`, `restore`, `rm_snapshot`, `snapshot` com `replace`, `db_reset`), que o próprio `ns mcp` confirma com o humano antes, mostrando o que se perde. Cliente sem elicitation não faz as destrutivas. | Instale com `claude mcp add --scope user ns -e PATH="$(fish -lc 'string join : $PATH')" -- ~/.local/bin/ns mcp`: o Claude Code aberto por outro app não herda o PATH do shell. Decisão na [ADR 0004](docs/adr/0004-ns-mcp-adapter.md). |
 | `ns logs <branch> <serviço>` | Mostra o fim do log de um serviço (`backend`, `frontend`, `manager`, `report-server`). | `--lines <n>` (padrão 200, até 2000) e `--grep <regex>`. Só há log de serviço que subiu pelo `ns start`. |
 | `ns doctor <branch>` | Diagnostica configuração da branch. | Verifica worktree, env, Docker, Portless e portas. |
 | `ns doctor <branch> --fix` | Tenta corrigir problemas conhecidos. | Pode recriar templates, volume e aliases. |
@@ -502,6 +502,8 @@ Ao adicionar comando novo:
 4. Registre em `src/index.ts`.
 5. Adicione testes em `src/__tests__`.
 6. Atualize completion em `src/commands/completion.ts`.
+
+Operações do núcleo (`src/core/operations/`) servem três adapters: o comando de terminal, o `ns rpc` ([ADR 0003](docs/adr/0003-ns-rpc-adapter-stdio.md)) e o `ns mcp` ([ADR 0004](docs/adr/0004-ns-mcp-adapter.md)). Como servir uma operação em cada um está no [guia do agente](AGENTS.md), em "Adding a New Command".
 
 Regras importantes:
 
