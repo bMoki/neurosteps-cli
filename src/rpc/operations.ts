@@ -27,6 +27,7 @@ import {
   servicesToStart,
 } from "../core";
 import { SERVICE_IDS } from "../lib/config";
+import { isConfigured } from "../lib/env";
 import { listListeningPorts } from "../lib/ports";
 import { hasTmux, startService } from "../lib/services";
 import { exec } from "../lib/shell";
@@ -37,6 +38,9 @@ export type RpcOperation = (input: unknown, ctx: NsContext) => Promise<unknown>;
 
 export type RpcOperations = Record<string, RpcOperation>;
 
+/** Operação que carrega o schema com que valida o input, para outro adapter (o `ns mcp`) publicá-lo. */
+export type ValidatedOperation = RpcOperation & { readonly schema: z.ZodType };
+
 /** Input que não passa no schema da operação. O servidor o devolve como erro de protocolo. */
 export class RpcInputError extends Error {}
 
@@ -44,14 +48,15 @@ export class RpcInputError extends Error {}
 export function withInput<I>(
   schema: z.ZodType<I>,
   run: (input: I, ctx: NsContext) => Promise<unknown>,
-): RpcOperation {
-  return async (raw, ctx) => {
+): ValidatedOperation {
+  const operation: RpcOperation = async (raw, ctx) => {
     const parsed = schema.safeParse(raw ?? {});
     if (!parsed.success) {
       throw new RpcInputError(`Input inválido: ${describeIssues(parsed.error)}`);
     }
     return run(parsed.data, ctx);
   };
+  return Object.assign(operation, { schema });
 }
 
 export interface RpcOperationDeps {
@@ -76,7 +81,7 @@ export interface RpcOperationDeps {
 }
 
 /** Operações do núcleo servidas pelo `ns rpc`. Cada operação migrada para o núcleo entra aqui. */
-export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}): RpcOperations {
+export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
   const runStatus = deps.runStatus ?? defaultRunStatus;
   const runPrepare = deps.runPrepare ?? defaultRunPrepare;
   const runStop = deps.runStop ?? defaultRunStop;
@@ -181,8 +186,30 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}): RpcOp
       z.strictObject({ branch: z.string().min(1), nickname: z.string() }),
       (input, ctx) => runSetNickname(input, ctx),
     ),
-  };
+  } satisfies Record<string, ValidatedOperation>;
 }
+
+export type NsOperations = ReturnType<typeof createRpcOperations>;
+
+/** As operações que um adapter de protocolo serve: as do registro, ou, sem `ns init`, cada uma respondendo o erro. */
+export function servedOperations(): NsOperations {
+  return isConfigured() ? createRpcOperations() : unconfigured(createRpcOperations());
+}
+
+/**
+ * Sem configuração, o `ns rpc` e o `ns mcp` sobem mesmo assim e respondem cada operação com o erro,
+ * em vez de morrer calados. O schema de input fica, para o `ns mcp` continuar listando as tools.
+ */
+export function unconfigured<T extends RpcOperations>(operations: T): { [K in keyof T]: T[K] & RpcOperation } {
+  const failing = (operation: RpcOperation): RpcOperation => {
+    const fail: RpcOperation = async () => {
+      throw preCondicao("CLI não configurado.", "Rode 'ns init' para configurar.");
+    };
+    return "schema" in operation ? Object.assign(fail, { schema: operation.schema }) : fail;
+  };
+  return Object.fromEntries(Object.entries(operations).map(([op, operation]) => [op, failing(operation)])) as { [K in keyof T]: T[K] & RpcOperation };
+}
+
 
 /**
  * Iniciar: Preparar e subir o Plano de serviços em sessões tmux, como o `ns start`, mas sem

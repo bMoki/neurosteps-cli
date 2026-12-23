@@ -25,6 +25,7 @@ src/
 │   └── logger.ts         # chalk + ora
 ├── core/                 # Núcleo: operações run(input, ctx) sem I/O de terminal
 ├── rpc/                  # Adapter `ns rpc` (NDJSON no stdio)
+├── mcp/                  # Adapter `ns mcp` (servidor MCP no stdio, ADR 0004)
 ├── commands/             # Commander command definitions
 ├── actions/              # Command business logic
 └── __tests__/            # Test suites
@@ -85,6 +86,21 @@ bun test
 6. Update completion in `src/commands/completion.ts`
 
 Operações migradas para o núcleo (ADR 0002) não têm action: a lógica fica em `src/core/operations/<nome>.ts`, com testes em `src/__tests__/core/`, e o comando só a apresenta. Para servi-la no `ns rpc`, registre-a em `src/rpc/operations.ts`.
+
+## Tickets
+
+Os tickets são as issues do `bMoki/neurosteps-cli` (`gh issue list -R bMoki/neurosteps-cli`), com a mesma regra do Thalamus:
+
+- Um ticket por vez, numa branch própria a partir de `main`. Nada vai direto para `main`: push da branch, pull request e merge com merge commit. Commit, push e merge só quando o usuário pedir.
+- Ao terminar um ticket:
+  1. Rode `/code-review` (Standards e Spec) e corrija os achados.
+  2. Rode `bun test` e o typecheck.
+  3. Faça a triagem das pendências do plano do ticket (`docs/plans/<plano>/99-pendencias.md`).
+  4. Marque os checklists da issue e ponha `Closes #N` na descrição do PR, para o merge fechar a issue.
+
+  Depois disso, pare e espere a revisão do usuário antes do próximo.
+- Uma issue nova segue o formato dos tickets: o que construir, "Blocked by" com `#N` (e a dependência nativa do GitHub), critérios em checklist, "Before marking done", "Fora do escopo" e "Notas". O título é só o nome, sem número, e a label é `bug` ou `enhancement`.
+- Commits em inglês, no formato Conventional Commits, sem `Co-Authored-By` nem qualquer outra atribuição, e sem código de ticket.
 
 ## graphify
 

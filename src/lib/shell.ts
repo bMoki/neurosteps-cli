@@ -54,8 +54,8 @@ export function assertSuccess(result: ShellResult, action: string): void {
   }
 }
 
-// Saída de processo filho não silencioso. O `ns rpc` desvia para o stderr (fd 2),
-// porque o stdout dele é só do protocolo.
+// Saída de processo filho não silencioso. O `ns rpc` e o `ns mcp` desviam para o stderr (fd 2),
+// porque o stdout deles é só do protocolo.
 let childStdout: "inherit" | 2 = "inherit";
 
 /** Desvia a saída dos processos filhos para o stderr até a função devolvida ser chamada. */
@@ -64,6 +64,22 @@ export function routeChildStdoutToStderr(): () => void {
   childStdout = 2;
   return () => {
     childStdout = previous;
+  };
+}
+
+/**
+ * Reserva o stdout para um protocolo (`ns rpc`, `ns mcp`): `console.log` e a saída de processos
+ * filhos vão para o stderr. Devolve a função que desfaz o desvio.
+ */
+export function reserveStdoutForProtocol(): () => void {
+  const { log, info, debug } = console;
+  console.log = console.info = console.debug = (...args: unknown[]) => console.error(...args);
+  const restoreChildStdout = routeChildStdoutToStderr();
+  return () => {
+    restoreChildStdout();
+    console.log = log;
+    console.info = info;
+    console.debug = debug;
   };
 }
 

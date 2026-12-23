@@ -294,6 +294,7 @@ ns rm minha-branch --force
 | `ns status <branch>` | Mostra detalhes de uma branch. | Inclui portas, DB e aliases. |
 | `ns status --all` | Mostra detalhes de todas as branches. | Mais verboso. |
 | `ns rpc` | Serve as operações do núcleo em NDJSON pelo stdin/stdout: `status`, `prepare`, `start` e `stop`. | Usado pelo Thalamus e outros adapters. O `start` exige tmux. Protocolo na [ADR 0003](docs/adr/0003-ns-rpc-adapter-stdio.md). |
+| `ns mcp` | Servidor MCP pelo stdin/stdout, para agentes como o Claude Code. Por enquanto serve a tool `status`. | Instale com `claude mcp add --scope user ns -- ns mcp`. Decisão na [ADR 0004](docs/adr/0004-ns-mcp-adapter.md). |
 | `ns doctor <branch>` | Diagnostica configuração da branch. | Verifica worktree, env, Docker, Portless e portas. |
 | `ns doctor <branch> --fix` | Tenta corrigir problemas conhecidos. | Pode recriar templates, volume e aliases. |
 

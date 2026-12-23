@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "path";
 import { PassThrough } from "stream";
-import { serveStdio, unconfigured } from "../../commands/rpc";
+import { serveStdio } from "../../commands/rpc";
+import { unconfigured } from "../../rpc/operations";
 
 const REPO_ROOT = join(import.meta.dir, "..", "..", "..");
 
