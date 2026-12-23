@@ -49,6 +49,15 @@ O núcleo não confirma remoções; o adapter confirma.
 - Pergunta ao humano por elicitation. O agente não responde a uma elicitation.
 - Cliente sem elicitation, ou humano que recusa: `isError` com categoria `cancelado`, dica de fazer pelo terminal (ex.: `ns rm feat-x`), e a operação **não é chamada**.
 
+Decidido no ticket #9, para as destrutivas:
+
+- A mensagem vem dos previews do registro do `ns rpc` (`rmPreview` e `dbSnapshots` no `rm`, `dbRestorePreview`, `dbSnapshotFind`, `dbResetPreview`), chamados pelo adapter com o input já validado. O agente nunca os chama à parte.
+- Mesmo formulário do `ctx.ask`, com o `default` em não. Só `accept` com sim segue; `decline`, `cancel`, aceite com não, timeout e falha da elicitation são `cancelado`. Sem elicitation, a mensagem do `cancelado` diz que o cliente não pergunta ao humano.
+- A dica é o mesmo comando no terminal, onde o `ns` também pergunta (ex.: `ns rm feat-x --purge`).
+- A operação recebe o que a pergunta mostrou: o `latest` do `restore` e do `rm_snapshot` vai resolvido, para um snapshot tirado enquanto o humano lê não ser o restaurado ou o removido. Os previews também entram no registro do `ns rpc`, para o Thalamus montar a mesma pergunta.
+- `rm` com alterações não commitadas recusa antes de perguntar (`pre-condicao`), porque a operação recusaria depois do sim.
+- `snapshot` com `replace` num nome que ainda não existe não pergunta e segue sem `replace`: um snapshot de mesmo nome criado no meio vira `conflito`, não é sobrescrito.
+
 O `ctx.ask` do núcleo (hoje só a instalação de dependências no `prepare`) também vira elicitation. Sem elicitation, aplica `whenUnavailable`, como o contexto silencioso; a dica do erro aponta o campo de input que decide antes (ex.: `installMissingDeps`).
 
 Decidido no ticket #7, para o `ctx.ask`:

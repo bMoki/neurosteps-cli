@@ -12,9 +12,13 @@ import {
   preCondicao,
   runAddRepo as defaultRunAddRepo,
   runDbOpen as defaultRunDbOpen,
+  runDbReset as defaultRunDbReset,
+  runDbResetPreview as defaultRunDbResetPreview,
   runDbRestore as defaultRunDbRestore,
+  runDbRestorePreview as defaultRunDbRestorePreview,
   runDbRmSnapshot as defaultRunDbRmSnapshot,
   runDbSnapshot as defaultRunDbSnapshot,
+  runDbSnapshotFind as defaultRunDbSnapshotFind,
   runDbSnapshots as defaultRunDbSnapshots,
   runDepsStatus as defaultRunDepsStatus,
   runInstallDeps as defaultRunInstallDeps,
@@ -47,18 +51,21 @@ export type ValidatedOperation = RpcOperation & { readonly schema: z.ZodType };
 /** Input que não passa no schema da operação. O servidor o devolve como erro de protocolo. */
 export class RpcInputError extends Error {}
 
+/** O `input` cru validado pelo schema, com os padrões aplicados. */
+export function parseInput<I>(schema: z.ZodType<I>, raw: unknown): I {
+  const parsed = schema.safeParse(raw ?? {});
+  if (!parsed.success) {
+    throw new RpcInputError(`Input inválido: ${describeIssues(parsed.error)}`);
+  }
+  return parsed.data;
+}
+
 /** Valida o `input` com o schema antes de chamar a operação. */
 export function withInput<I>(
   schema: z.ZodType<I>,
   run: (input: I, ctx: NsContext) => Promise<unknown>,
 ): ValidatedOperation {
-  const operation: RpcOperation = async (raw, ctx) => {
-    const parsed = schema.safeParse(raw ?? {});
-    if (!parsed.success) {
-      throw new RpcInputError(`Input inválido: ${describeIssues(parsed.error)}`);
-    }
-    return run(parsed.data, ctx);
-  };
+  const operation: RpcOperation = async (raw, ctx) => run(parseInput(schema, raw), ctx);
   return Object.assign(operation, { schema });
 }
 
@@ -76,10 +83,14 @@ export interface RpcOperationDeps {
   runInstallDeps: typeof defaultRunInstallDeps;
   runDbSnapshots: typeof defaultRunDbSnapshots;
   runDbSnapshot: typeof defaultRunDbSnapshot;
+  runDbSnapshotFind: typeof defaultRunDbSnapshotFind;
+  runDbRestorePreview: typeof defaultRunDbRestorePreview;
   runDbRestore: typeof defaultRunDbRestore;
   runDbRmSnapshot: typeof defaultRunDbRmSnapshot;
   runSetNickname: typeof defaultRunSetNickname;
   runLogs: typeof defaultRunLogs;
+  runDbResetPreview: typeof defaultRunDbResetPreview;
+  runDbReset: typeof defaultRunDbReset;
   runTmux: typeof exec;
   listListeningPorts: () => Promise<Set<number>>;
 }
@@ -99,10 +110,14 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
   const runInstallDeps = deps.runInstallDeps ?? defaultRunInstallDeps;
   const runDbSnapshots = deps.runDbSnapshots ?? defaultRunDbSnapshots;
   const runDbSnapshot = deps.runDbSnapshot ?? defaultRunDbSnapshot;
+  const runDbSnapshotFind = deps.runDbSnapshotFind ?? defaultRunDbSnapshotFind;
+  const runDbRestorePreview = deps.runDbRestorePreview ?? defaultRunDbRestorePreview;
   const runDbRestore = deps.runDbRestore ?? defaultRunDbRestore;
   const runDbRmSnapshot = deps.runDbRmSnapshot ?? defaultRunDbRmSnapshot;
   const runSetNickname = deps.runSetNickname ?? defaultRunSetNickname;
   const runLogs = deps.runLogs ?? defaultRunLogs;
+  const runDbResetPreview = deps.runDbResetPreview ?? defaultRunDbResetPreview;
+  const runDbReset = deps.runDbReset ?? defaultRunDbReset;
   const runTmux = deps.runTmux ?? exec;
   const listening = deps.listListeningPorts ?? (() => listListeningPorts());
   const installMissingDeps = z.enum(["always", "ask", "never"]).default("ask");
@@ -178,6 +193,15 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
       z.strictObject({ branch: z.string().min(1), name: z.string().min(1), replace: z.boolean().default(false) }),
       (input, ctx) => runDbSnapshot(input, ctx),
     ),
+    // Acha um Snapshot da branch pelo nome, ou `latest`: o que o adapter mostra antes de remover ou substituir.
+    dbSnapshotFind: withInput(
+      z.strictObject({ branch: z.string().min(1), name: z.string().min(1) }),
+      (input, ctx) => runDbSnapshotFind(input, ctx),
+    ),
+    dbRestorePreview: withInput(
+      z.strictObject({ branch: z.string().min(1), ref: z.string().min(1) }),
+      (input, ctx) => runDbRestorePreview(input, ctx),
+    ),
     dbRestore: withInput(
       z.strictObject({ branch: z.string().min(1), ref: z.string().min(1) }),
       (input, ctx) => runDbRestore(input, ctx),
@@ -185,6 +209,15 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
     dbRmSnapshot: withInput(
       z.strictObject({ branch: z.string().min(1), name: z.string().min(1) }),
       (input, ctx) => runDbRmSnapshot(input, ctx),
+    ),
+    dbResetPreview: withInput(
+      z.strictObject({ branch: z.string().min(1) }),
+      (input, ctx) => runDbResetPreview(input, ctx),
+    ),
+    // Sem confirmação: quem confirma é o adapter, com o `dbResetPreview`.
+    dbReset: withInput(
+      z.strictObject({ branch: z.string().min(1) }),
+      (input, ctx) => runDbReset(input, ctx),
     ),
     // Vazio tira o Apelido; o tamanho é conferido pelo núcleo, depois de normalizar.
     setNickname: withInput(

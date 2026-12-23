@@ -1,5 +1,19 @@
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { type BranchStatus, LOG_LINES_DEFAULT, LOG_LINES_MAX, type StatusResult } from "../core";
+import {
+  type BranchStatus,
+  type DbResetPreview,
+  type DbRestorePreview,
+  LOG_LINES_DEFAULT,
+  LOG_LINES_MAX,
+  type NsContext,
+  type RmPreview,
+  type Snapshot,
+  type SnapshotGroup,
+  type StatusResult,
+  nullIfNotFound,
+  uncommittedError,
+} from "../core";
+import { formatCommand } from "../lib/shell";
 import type { NsOperations } from "../rpc/operations";
 
 /**
@@ -14,11 +28,33 @@ export interface McpTool {
   projection?: (result: unknown, input: Record<string, unknown>) => Record<string, unknown>;
   /** Campo de input que responde antes as perguntas da operação; a dica aponta para ele quando não há quem responda. */
   answeredBy?: string;
+  /** Tool destrutiva: o adapter pergunta ao humano o que se perde antes de chamar a operação (ADR 0004). */
+  confirm?: Confirmation;
+}
+
+type ToolInput = Record<string, any>;
+
+/** O que a operação vai fazer: a pergunta ao humano e o input com o que ela mostra fixado (o `latest` resolvido). */
+export interface Confirmed {
+  question?: string;   // sem ela, não há o que se perder, e a operação segue sem perguntar
+  input: ToolInput;
+}
+
+export interface Confirmation {
+  /** Monta a pergunta com os previews do registro, a partir do input já validado. */
+  preview: (input: ToolInput, operations: NsOperations, ctx: NsContext) => Promise<Confirmed>;
+  /** O mesmo comando no terminal, onde o ns também pergunta: a dica quando o humano não confirma. */
+  terminal: (input: ToolInput) => string;
 }
 
 const READ_ONLY: ToolAnnotations = { readOnlyHint: true, idempotentHint: true, openWorldHint: false };
 const mutating = (annotations: Omit<ToolAnnotations, "readOnlyHint" | "destructiveHint">): ToolAnnotations =>
   ({ readOnlyHint: false, destructiveHint: false, ...annotations });
+const destructive = (annotations: Pick<ToolAnnotations, "title" | "idempotentHint">): ToolAnnotations =>
+  ({ readOnlyHint: false, destructiveHint: true, openWorldHint: false, ...annotations });
+
+/** Dito nas tools destrutivas: sem a confirmação do humano, nada acontece, e o agente não insiste. */
+const CONFIRMED = "Sem a confirmação (cliente sem elicitation, ou humano que recusa), nada é feito e volta `cancelado`: não repita a chamada; passe ao humano o comando de terminal da dica.";
 
 /** Dito nas tools longas: o `notifications/cancelled` não para a operação no núcleo. */
 const LONG_RUNNING = "Se a chamada for interrompida, a operação segue até o fim: consulte `status` antes de repetir.";
@@ -82,7 +118,7 @@ export const MCP_TOOLS: McpTool[] = [
     description: [
       "Para os Serviços de uma Branch de workspace, ou só o `service` informado, venham de onde vierem (tmux, terminal, IDE): a identidade do Serviço é a porta.",
       "Sem `service`, para também o banco e tira os aliases do Portless. Não apaga dado nenhum: o banco volta como estava no próximo `start`.",
-      "Não use para remover a branch, que fica para o terminal (`ns rm`). Depois, `status` para conferir.",
+      "Não use para remover a branch, que é `rm`. Depois, `status` para conferir.",
     ].join(" "),
     annotations: { title: "Parar Serviços", ...mutating({ idempotentHint: true, openWorldHint: false }) },
   },
@@ -148,11 +184,135 @@ export const MCP_TOOLS: McpTool[] = [
     operation: "dbSnapshots",
     description: [
       "Lista os Snapshots do banco, agrupados pela branch de origem, inclusive os órfãos; com `branch`, só os daquela branch. Só lê.",
-      "Cada um é endereçado pela Referência de snapshot `branch:nome`. Tirar, restaurar e remover snapshots ainda não são tools: pelo terminal (`ns db snapshot`, `ns db restore`, `ns db rm-snapshot`).",
+      "Cada um é endereçado pela Referência de snapshot `branch:nome`, que o `restore` aceita. Para tirar, `snapshot`; para remover, `rm_snapshot`.",
     ].join(" "),
     annotations: { title: "Snapshots do banco", ...READ_ONLY },
   },
+  {
+    name: "snapshot",
+    operation: "dbSnapshot",
+    description: [
+      "Tira um Snapshot do banco de uma Branch de workspace com o nome `name`: para o banco por alguns segundos, copia o volume e sobe o banco de novo. Devolve a Referência de snapshot `branch:nome`, que o `restore` aceita.",
+      "Nome que a branch já usa é `conflito`, sem pergunta; com `replace: true`, o ns mostra ao humano o snapshot que será substituído e pede a confirmação dele.",
+      CONFIRMED,
+    ].join(" "),
+    annotations: destructive({ title: "Tirar um Snapshot", idempotentHint: false }),
+    confirm: {
+      preview: async (input, operations, ctx) => {
+        const { branch, name, replace } = input;
+        // `latest` é recusado pela operação; aqui apontaria para outro Snapshot.
+        if (!replace || name === "latest") return { input };
+        const existing = (await operations.dbSnapshotFind({ branch, name }, ctx).catch(nullIfNotFound)) as Snapshot | null;
+        // Sem o que substituir, segue sem `replace`: um snapshot de mesmo nome criado depois vira `conflito`, não é sobrescrito.
+        if (!existing) return { input: { ...input, replace: false } };
+        return {
+          question: `Substituir o snapshot ${existing.ref}, de ${formatDateTime(existing.createdAt)}, pelo banco atual de ${branch}? O que ele guarda hoje se perde.`,
+          input,
+        };
+      },
+      terminal: ({ branch, name }) => formatCommand(["ns", "db", "snapshot", branch, name]),
+    },
+  },
+  {
+    name: "restore",
+    operation: "dbRestore",
+    description: [
+      "Substitui o banco de uma Branch de workspace (`branch`) por um Snapshot (`ref`). `ref` é a Referência de snapshot `branch:nome`, que pode ser de outra branch; sem `:`, é um snapshot da própria branch; `latest` no lugar do nome é o mais recente.",
+      "O banco atual se perde: antes, o ns mostra ao humano o snapshot e o banco substituído e pede a confirmação dele. Só mexe no banco: os Serviços seguem como estão.",
+      "Para achar a `ref`, `snapshots`; para guardar o banco atual antes, `snapshot`.",
+      CONFIRMED,
+    ].join(" "),
+    annotations: destructive({ title: "Restaurar um Snapshot", idempotentHint: true }),
+    confirm: {
+      preview: async ({ branch, ref }, operations, ctx) => {
+        const { volume, snapshot } = (await operations.dbRestorePreview({ branch, ref }, ctx)) as DbRestorePreview;
+        return {
+          question: `Restaurar o snapshot ${snapshot.ref}, de ${formatDateTime(snapshot.createdAt)}, em ${branch}? O banco atual de ${branch} (volume ${volume}) é substituído e se perde.`,
+          input: { branch, ref: snapshot.ref },
+        };
+      },
+      terminal: ({ branch, ref }) => formatCommand(["ns", "db", "restore", branch, ref]),
+    },
+  },
+  {
+    name: "rm_snapshot",
+    operation: "dbRmSnapshot",
+    description: [
+      "Remove um Snapshot (`name`, ou `latest`) de uma `branch` de origem, que pode já ter sido removida (snapshot órfão): apaga o volume, sem volta.",
+      "Antes, o ns mostra ao humano o snapshot e pede a confirmação dele. Para ver os snapshots, inclusive os órfãos, `snapshots`.",
+      CONFIRMED,
+    ].join(" "),
+    annotations: destructive({ title: "Remover um Snapshot", idempotentHint: false }),
+    confirm: {
+      preview: async ({ branch, name }, operations, ctx) => {
+        const snapshot = (await operations.dbSnapshotFind({ branch, name }, ctx)) as Snapshot;
+        return {
+          question: `Remover o snapshot ${snapshot.ref}, de ${formatDateTime(snapshot.createdAt)}? O volume ${snapshot.volume} é apagado, sem volta.`,
+          input: { branch, name: snapshot.name },
+        };
+      },
+      terminal: ({ branch, name }) => formatCommand(["ns", "db", "rm-snapshot", branch, name]),
+    },
+  },
+  {
+    name: "db_reset",
+    operation: "dbReset",
+    description: [
+      "Recria do zero o banco de uma Branch de workspace: apaga o volume e o recria como cópia do volume semente, o banco inicial de toda branch. Os Snapshots da branch ficam.",
+      "Os dados da branch se perdem: antes, o ns mostra ao humano o banco que será apagado e pede a confirmação dele.",
+      "Para guardar o banco atual antes, `snapshot`; para voltar a um estado salvo, e não ao inicial, `restore`. Precisa do Docker rodando.",
+      CONFIRMED,
+      LONG_RUNNING,
+    ].join(" "),
+    annotations: destructive({ title: "Recriar o banco", idempotentHint: true }),
+    confirm: {
+      preview: async (input, operations, ctx) => {
+        const { volume, seedVolume } = (await operations.dbResetPreview({ branch: input.branch }, ctx)) as DbResetPreview;
+        return {
+          question: `Recriar o banco de ${input.branch}? O banco atual (volume ${volume}) é apagado e volta como cópia do volume semente ${seedVolume}. Os snapshots da branch ficam.`,
+          input,
+        };
+      },
+      terminal: ({ branch }) => formatCommand(["ns", "db", "reset", branch]),
+    },
+  },
+  {
+    name: "rm",
+    operation: "rm",
+    description: [
+      "Remove uma Branch de workspace: para os Serviços e o banco, e tira os aliases do Portless, as worktrees, as branches locais, os logs e a pasta. O banco (volume) e os Snapshots ficam, a não ser com `purge: true`.",
+      "Antes, o ns mostra ao humano o que se perde e pede a confirmação dele. Repo com alterações não commitadas impede a remoção (`pre-condicao`), sem perguntar.",
+      "Não use para só parar os Serviços, que é `stop`.",
+      CONFIRMED,
+    ].join(" "),
+    annotations: destructive({ title: "Remover a branch", idempotentHint: false }),
+    confirm: {
+      preview: async (input, operations, ctx) => {
+        const preview = (await operations.rmPreview({ branch: input.branch }, ctx)) as RmPreview;
+        // A operação recusaria depois da pergunta: recusa antes, sem perguntar.
+        if (preview.uncommitted.length > 0) throw uncommittedError(input.branch, preview.uncommitted);
+        const [group] = (await operations.dbSnapshots({ branch: input.branch }, ctx)) as SnapshotGroup[];
+        return { question: rmQuestion(preview, group?.snapshots ?? [], input.purge), input };
+      },
+      terminal: ({ branch, purge }) => formatCommand(["ns", "rm", branch, ...(purge ? ["--purge"] : [])]),
+    },
+  },
 ];
+
+/** O que Remover branch apaga, e o que acontece com o banco e os Snapshots, com e sem `purge`. */
+function rmQuestion(preview: RmPreview, snapshots: Snapshot[], purge: boolean): string {
+  const refs = snapshots.map(({ ref }) => ref);
+  const listed = refs.length > 0 ? `${refs.length === 1 ? "o snapshot" : `os ${refs.length} snapshots`} dela (${refs.join(", ")})` : "";
+  const database = purge
+    ? `Com purge, também o banco (volume ${preview.volume})${listed && ` e ${listed}`}, sem volta.`
+    : `O banco (volume ${preview.volume}) fica${listed && `, e ${listed} ${refs.length === 1 ? "fica órfão" : "ficam órfãos"}`}.`;
+  return `Remover a branch ${preview.branch}? Saem a pasta ${preview.path}, as worktrees e as branches locais de ${preview.repos.join(", ")}, e os logs. ${database}`;
+}
+
+/** Dia e hora de uma data ISO, como o humano lê. */
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
 
 /**
  * Sem `branch`, o resumo de cada branch; com `branch`, o detalhe dela. Sai o que duplica `states` e `flags`.

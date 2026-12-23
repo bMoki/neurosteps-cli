@@ -12,12 +12,12 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { type NsContext, type NsQuestion, NsError, applyWhenUnavailable, cancelado } from "../core";
+import { type NsContext, type NsQuestion, NsError, applyWhenUnavailable, cancelado, createSilentContext, isNsError } from "../core";
 import { progressLabel } from "../lib/progress";
-import { RpcInputError, type NsOperations } from "../rpc/operations";
+import { RpcInputError, type NsOperations, parseInput } from "../rpc/operations";
 import type { RpcErrorBody } from "../rpc/protocol";
 import { toErrorBody } from "../rpc/server";
-import { MCP_TOOLS, type McpTool } from "./tools";
+import { type Confirmation, MCP_TOOLS, type McpTool } from "./tools";
 
 export interface McpServerDeps {
   version: string;
@@ -29,7 +29,7 @@ export interface McpServerDeps {
 /**
  * Servidor do `ns mcp` (ADR 0004): cada tool chama uma operação do registro do `ns rpc`.
  * Erro de domínio e input inválido voltam como resultado com `isError`, para o modelo se corrigir;
- * só tool desconhecida é erro de protocolo.
+ * só tool desconhecida é erro de protocolo. Tool destrutiva só chama a operação com o sim do humano.
  */
 export function createMcpServer(operations: NsOperations, deps: McpServerDeps): Server {
   const { version, logError = () => {}, closing } = deps;
@@ -50,11 +50,16 @@ export function createMcpServer(operations: NsOperations, deps: McpServerDeps): 
       throw new McpError(ErrorCode.InvalidParams, `Tool desconhecida: '${request.params.name}'.`);
     }
     const input = request.params.arguments ?? {};
+    const operation = operations[tool.operation];
+    const call: ToolCall = { server, tool, request, extra, logError, closing };
     try {
-      const result = await operations[tool.operation](input, toolContext({ server, tool, request, extra, logError, closing }));
+      const confirmed = tool.confirm
+        ? await confirmWithHuman(call, tool.confirm, parseInput(operation.schema, input) as Record<string, unknown>, operations)
+        : input;
+      const result = await operation(confirmed, toolContext(call));
       return success(tool.projection ? tool.projection(result, input) : asRecord(result));
     } catch (error) {
-      return failure(errorOf(error, tool, operations[tool.operation].schema, logError));
+      return failure(errorOf(error, tool, operation.schema, logError));
     }
   });
 
@@ -100,7 +105,7 @@ function toolContext(call: ToolCall): NsContext {
  */
 async function askHuman(call: ToolCall, question: NsQuestion): Promise<boolean> {
   const { server, extra } = call;
-  if (!server.getClientCapabilities()?.elicitation?.form) return unanswered(question);
+  if (!canElicit(server)) return unanswered(question);
   const signal = call.closing ? AbortSignal.any([extra.signal, call.closing]) : extra.signal;
   const answer = await server
     .elicitInput(
@@ -122,6 +127,37 @@ async function askHuman(call: ToolCall, question: NsQuestion): Promise<boolean> 
   if (answer.action === "accept") return answer.content?.answer === true;
   if (answer.action === "decline") return false;
   throw cancelado(`Cancelado pelo humano: "${question.message}".`);
+}
+
+/**
+ * Antes de uma tool destrutiva, mostra ao humano o que se perde e só segue com o sim dele. Sem
+ * elicitation, recusa, cancelamento ou resposta, é `cancelado` e a operação não é chamada; a dica é
+ * o mesmo comando no terminal. O agente não responde a uma elicitation, então não confirma por ele.
+ * Devolve o input com o que a pergunta mostrou fixado, para a operação fazer o que o humano confirmou.
+ */
+async function confirmWithHuman(
+  call: ToolCall,
+  confirmation: Confirmation,
+  input: Record<string, unknown>,
+  operations: NsOperations,
+): Promise<Record<string, unknown>> {
+  const { question: message, input: confirmed } = await confirmation.preview(input, operations, createSilentContext());
+  if (message === undefined) return confirmed;
+  const hint = `Pelo terminal, onde o ns pergunta ao humano: ${confirmation.terminal(input)}`;
+  if (!canElicit(call.server)) {
+    throw cancelado("Nada foi feito: este cliente MCP não pergunta ao humano (sem elicitation), e o ns só faz isto com a confirmação dele.", hint);
+  }
+  const question: NsQuestion = { id: `${call.tool.name}.confirm`, message, default: false, whenUnavailable: "abort" };
+  const accepted = await askHuman(call, question).catch((error: unknown) => {
+    if (isNsError(error) && error.category === "cancelado") return false;
+    throw error;
+  });
+  if (!accepted) throw cancelado("Nada foi feito: o humano não confirmou.", hint);
+  return confirmed;
+}
+
+function canElicit(server: Server): boolean {
+  return Boolean(server.getClientCapabilities()?.elicitation?.form);
 }
 
 /** Sem a dica do núcleo, que é de terminal ("rode em um terminal interativo"). */

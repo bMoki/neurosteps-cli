@@ -46,6 +46,13 @@ Migrar `ns db reset` de `src/actions/` para o núcleo: remove o volume do banco 
 - Emite eventos de progresso por passo.
 - Expor um preview (o que se perde: banco atual da branch) para a mensagem de confirmação dos adapters, no mesmo espírito do `rmPreview`.
 
+**Decisões da implementação**
+
+- O preview (`dbResetPreview`) dá o volume que se perde e o volume semente de onde o banco volta.
+- Antes de parar o banco, confere o Docker rodando e o volume semente: sem ele, o `docker run` da cópia criaria um volume vazio, e a branch ficaria sem dados. Os dois são `pre-condicao`.
+- Para e sobe o banco como o `restore`: se a cópia falhar, o banco sobe de novo mesmo assim.
+- O `ns db reset` no terminal mantém a pergunta, o `--dry-run` e as mensagens; os passos do spinner passam a ser os eventos do núcleo.
+
 ## Fora deste arquivo
 
 `doctor` continua fora do núcleo. Consulta SQL ao banco da branch não vira operação: o agente usa `psql` pelo Bash.

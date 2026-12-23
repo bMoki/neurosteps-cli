@@ -24,6 +24,12 @@ export async function dockerComposeDown(
   ], { silent: true }, "parar docker compose");
 }
 
+/** O daemon do Docker responde. Sem o Docker instalado, também é false. */
+export async function isDockerRunning(): Promise<boolean> {
+  const result = await exec(["docker", "info"], { silent: true }).catch(() => null);
+  return result?.exitCode === 0;
+}
+
 export async function dockerVolumeCreate(name: string): Promise<void> {
   await execChecked(["docker", "volume", "create", name], { silent: true }, `criar volume Docker ${name}`);
 }

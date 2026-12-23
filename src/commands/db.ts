@@ -1,12 +1,14 @@
 import { Command } from "commander";
 import { dbOnlyAction } from "../actions/db-only";
-import { clearDbAction } from "../actions/clear-db";
 import { dbPortAction, logsAction } from "../actions/simple";
 import {
+  type DbResetDeps,
   type SnapshotDeps,
   createSilentContext,
-  isNsError,
+  nullIfNotFound,
   runDbOpen,
+  runDbReset,
+  runDbResetPreview,
   runDbRestore,
   runDbRestorePreview,
   runDbRmSnapshot,
@@ -34,7 +36,7 @@ export function dbCommand(): Command {
         .description("Reseta o volume do banco e reseeda do original")
         .argument("<branch>", "nome da branch")
         .option("-n, --dry-run", "simula a operação sem executar")
-        .action((branch, opts) => clearDbAction(branch, opts.dryRun)),
+        .action((branch, opts) => resetAction(branch, opts.dryRun)),
     )
     .addCommand(
       new Command("port")
@@ -106,9 +108,35 @@ export interface SnapshotActionDeps extends SnapshotDeps {
   confirm: typeof defaultConfirm;
 }
 
+export async function resetAction(
+  branch: string,
+  dryRun = false,
+  deps: Partial<DbResetDeps & { confirm: typeof defaultConfirm }> = {},
+): Promise<void> {
+  const { confirm = defaultConfirm, ...resetDeps } = deps;
+  const { volume, seedVolume } = await runDbResetPreview({ branch }, createSilentContext(), resetDeps);
+
+  if (dryRun) {
+    warn(`[dry-run] Seria executado em '${branch}':`);
+    hint(`  parar serviços (docker-compose down)`);
+    hint(`  remover volume: ${volume}`);
+    hint(`  recriar e popular a partir de: ${seedVolume}`);
+    return;
+  }
+
+  if (!(await confirm(`Isso vai APAGAR o volume de banco da branch '${branch}' e reseedar a partir do original.`))) {
+    warn("Operação cancelada.");
+    return;
+  }
+
+  const s = spinner("Resetando banco...").start();
+  await runDbReset({ branch }, createTerminalContext(s), resetDeps).catch(stopSpinnerOnError(s));
+  s.succeed(`Banco de ${branch} resetado e reseedado`);
+}
+
 export async function snapshotAction(branch: string, name?: string, force = false, deps: Partial<SnapshotActionDeps> = {}): Promise<void> {
   const { confirm = defaultConfirm, ...snapshotDeps } = deps;
-  const existing = name && name !== "latest" ? await runDbSnapshotFind({ branch, name }, createSilentContext(), snapshotDeps).catch(ignoreNotFound) : null;
+  const existing = name && name !== "latest" ? await runDbSnapshotFind({ branch, name }, createSilentContext(), snapshotDeps).catch(nullIfNotFound) : null;
   if (existing && !force && !(await confirm(`Já existe um snapshot '${existing.name}' em ${branch}. Substituir?`))) {
     warn("Operação cancelada.");
     return;
@@ -187,11 +215,6 @@ export async function listSnapshotsAction(branch?: string, deps: Partial<Snapsho
     }
     emptyLine();
   }
-}
-
-function ignoreNotFound(error: unknown): null {
-  if (isNsError(error) && error.category === "nao-encontrado") return null;
-  throw error;
 }
 
 export async function rmSnapshotAction(

@@ -49,6 +49,12 @@ export function cancelado(message: string, details?: NsErrorDetails): NsError {
   return new NsError("cancelado", message, toOptions(details));
 }
 
+/** Para `.catch`: o que não existe vira null; os outros erros sobem. */
+export function nullIfNotFound(error: unknown): null {
+  if (isNsError(error) && error.category === "nao-encontrado") return null;
+  throw error;
+}
+
 /** Falha de git, docker ou arquivo vira `ferramenta-externa`; erro do núcleo passa como está. */
 export function asNsError(error: unknown): NsError {
   if (isNsError(error)) return error;

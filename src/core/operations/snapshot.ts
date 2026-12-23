@@ -6,6 +6,7 @@ import { PRODUCT_NAME, SNAPSHOTS_DIR, WORKTREES_DIR, listBranches, readWorkspace
 import { dockerComposeDown, dockerComposeUp, dockerVolumeCopy, dockerVolumeCreate, dockerVolumeRm, waitForPostgres } from "../../lib/docker";
 import type { NsContext } from "../context";
 import { asNsError, conflito, naoEncontrado, preCondicao } from "../errors";
+import { readBranchEnv, withStoppedDatabase } from "./database";
 
 /** Um Snapshot do banco, guardado na branch de origem. */
 export interface Snapshot {
@@ -102,7 +103,7 @@ type SnapshotMeta = z.infer<typeof snapshotMetaSchema>;
 export async function runDbSnapshot(input: DbSnapshotInput, ctx: NsContext, deps: Partial<SnapshotDeps> = {}): Promise<Snapshot> {
   const d = { ...defaultDeps, ...deps };
   const { branch } = input;
-  const env = await readEnv(branch, d);
+  const env = await readBranchEnv(branch, d);
   if (input.name && /[:/]/.test(input.name)) {
     throw preCondicao("Nome de snapshot não pode conter ':' nem '/'", "O ':' separa a branch de origem do nome, como em 'master:seed'.");
   }
@@ -157,7 +158,7 @@ export async function runDbSnapshots(input: DbSnapshotsInput, _ctx: NsContext, d
 /** Prévia de Restaurar: resolve a referência sem mexer no banco. */
 export async function runDbRestorePreview(input: DbRestoreInput, _ctx: NsContext, deps: Partial<SnapshotDeps> = {}): Promise<DbRestorePreview> {
   const d = { ...defaultDeps, ...deps };
-  const env = await readEnv(input.branch, d);
+  const env = await readBranchEnv(input.branch, d);
   const { origin, name } = parseRef(input.ref, input.branch);
   return { branch: input.branch, volume: env.DB_VOLUME, snapshot: await readSnapshot(origin, name, d) };
 }
@@ -168,7 +169,7 @@ export async function runDbRestorePreview(input: DbRestoreInput, _ctx: NsContext
  */
 export async function runDbRestore(input: DbRestoreInput, ctx: NsContext, deps: Partial<SnapshotDeps> = {}): Promise<DbRestorePreview> {
   const d = { ...defaultDeps, ...deps };
-  const env = await readEnv(input.branch, d);
+  const env = await readBranchEnv(input.branch, d);
   const { origin, name } = parseRef(input.ref, input.branch);
   const snapshot = await readSnapshot(origin, name, d);
 
@@ -217,28 +218,6 @@ export function snapshotFile(branch: string, name: string): string {
 
 function snapshotDir(branch: string): string {
   return join(SNAPSHOTS_DIR, branch);
-}
-
-async function readEnv(branch: string, d: SnapshotDeps): Promise<WorkspaceEnv> {
-  const env = await d.readEnv(branch);
-  if (!env) throw naoEncontrado(`Branch '${branch}' não encontrada`, "Rode 'ns status' para ver as branches disponíveis.");
-  return env;
-}
-
-async function withStoppedDatabase(branch: string, env: WorkspaceEnv, ctx: NsContext, d: SnapshotDeps, work: () => Promise<void>): Promise<void> {
-  const composeFile = join(WORKTREES_DIR, branch, "docker-compose.yml");
-  // O banco volta a subir mesmo se a cópia falhar, para a branch não ficar sem banco.
-  await step(async () => {
-    ctx.emit({ step: "db:stop", label: "Parando PostgreSQL..." });
-    await d.composeDown(composeFile, env.COMPOSE_PROJECT);
-    try {
-      await work();
-    } finally {
-      ctx.emit({ step: "db:start", label: "Reiniciando PostgreSQL..." });
-      await d.composeUp(composeFile, env.COMPOSE_PROJECT);
-      await d.waitPg(env.DB_CONTAINER, { user: env.DB_USER, database: env.DB_NAME });
-    }
-  });
 }
 
 async function step(work: () => Promise<void>): Promise<void> {
