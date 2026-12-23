@@ -16,6 +16,7 @@ import { addCommand } from "./add";
 import { pullCommand } from "./pull";
 import { depsCommand } from "./deps";
 import { rpcCommand } from "./rpc";
+import { mcpCommand } from "./mcp";
 
 export {
   statusCommand,
@@ -37,4 +38,5 @@ export {
   pullCommand,
   depsCommand,
   rpcCommand,
+  mcpCommand,
 };

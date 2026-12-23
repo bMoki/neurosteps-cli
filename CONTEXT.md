@@ -36,6 +36,9 @@ Em que situação um serviço está: **Rodando** quando atende na sua porta, ven
 ### Plano de serviços
 A lista de serviços que uma branch precisa ter no ar (backend, frontend, manager, report-server), cada um descrito por rótulo, diretório, variáveis de ambiente e comando, mais o nome da sessão tmux e o arquivo de log onde o serviço roda e grava a saída. É um **dado**: não executa nada, mas fixa esses dois endereços para que qualquer adapter encontre o mesmo serviço.
 
+### Log de serviço
+A saída de um Serviço, gravada num arquivo cujo endereço o Plano de serviços fixa. Qualquer adapter lê o mesmo log, inclusive de um Serviço que subiu antes de ele existir. O banco não tem log de serviço: a saída dele é a do container.
+
 ### Preparar (prepare)
 Deixar uma branch pronta para os serviços subirem: portas alocadas, banco no ar, aliases registrados, dependências instaladas. Produz o plano de serviços. Não põe nenhum serviço no ar.
 

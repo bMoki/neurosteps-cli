@@ -134,7 +134,8 @@ export function createRpcServer(operations: RpcOperations, deps: RpcServerDeps):
   };
 }
 
-function toErrorBody(error: unknown, logError: (error: unknown) => void): RpcErrorBody {
+/** Erro de uma operação no corpo de erro dos adapters: `NsError` leva a categoria, o resto é `interno` e vai para o log. */
+export function toErrorBody(error: unknown, logError: (error: unknown) => void): RpcErrorBody {
   if (isNsError(error)) {
     return errorBody(error.category, error.message, error.hint);
   }

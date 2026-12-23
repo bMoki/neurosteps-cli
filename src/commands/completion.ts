@@ -25,6 +25,7 @@ const COMMANDS = [
   "config",
   "completion",
   "rpc",
+  "mcp",
   "help",
 ];
 

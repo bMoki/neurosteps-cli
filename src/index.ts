@@ -19,6 +19,7 @@ import {
   pullCommand,
   depsCommand,
   rpcCommand,
+  mcpCommand,
 } from "./commands";
 import { isConfigured, getMissingVars } from "./lib/env";
 import { addGlobalCliOptions, configureCliProgram, isDebugEnabled, isGlobalBooleanFlag } from "./lib/cli";
@@ -61,6 +62,7 @@ program
   .addCommand(configCommand())
   .addCommand(completionCommand())
   .addCommand(rpcCommand())
+  .addCommand(mcpCommand())
   .addCommand(
     new Command("help")
       .description("Exibe ajuda para um comando")
@@ -96,7 +98,8 @@ async function main(argv = process.argv): Promise<void> {
     firstArg === "init" ||
     firstArg === "config" ||
     firstArg === "completion" ||
-    firstArg === "rpc";
+    firstArg === "rpc" ||
+    firstArg === "mcp";
 
   if (!isBootstrapSafe && !isConfigured()) {
     warn("CLI não configurado.");

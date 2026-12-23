@@ -1,10 +1,8 @@
 import { Command } from "commander";
 import { createInterface } from "readline";
 import type { Readable, Writable } from "stream";
-import { preCondicao } from "../core";
-import { isConfigured } from "../lib/env";
-import { routeChildStdoutToStderr } from "../lib/shell";
-import { type RpcOperations, createRpcOperations } from "../rpc/operations";
+import { reserveStdoutForProtocol } from "../lib/shell";
+import { type RpcOperations, servedOperations } from "../rpc/operations";
 import { createRpcServer } from "../rpc/server";
 
 export interface ServeStdioOptions {
@@ -19,8 +17,7 @@ export function rpcCommand(): Command {
     .action(async () => {
       // Cliente que fecha a leitura antes de nós (EPIPE) não pode derrubar as operações em andamento.
       process.stdout.on("error", () => {});
-      const operations = isConfigured() ? createRpcOperations() : unconfigured(createRpcOperations());
-      await serveStdio({ input: process.stdin, output: process.stdout, operations });
+      await serveStdio({ input: process.stdin, output: process.stdout, operations: servedOperations() });
     });
 }
 
@@ -29,8 +26,7 @@ export function rpcCommand(): Command {
  * Enquanto serve, `console.log` e a saída de processos filhos vão para o stderr, para não corromper o protocolo.
  */
 export async function serveStdio(options: ServeStdioOptions): Promise<void> {
-  const restoreConsole = routeConsoleToStderr();
-  const restoreChildStdout = routeChildStdoutToStderr();
+  const restoreStdout = reserveStdoutForProtocol();
   try {
     const server = createRpcServer(options.operations, {
       write: (message) => options.output.write(`${JSON.stringify(message)}\n`),
@@ -44,25 +40,6 @@ export async function serveStdio(options: ServeStdioOptions): Promise<void> {
     }
     await server.end();
   } finally {
-    restoreChildStdout();
-    restoreConsole();
+    restoreStdout();
   }
-}
-
-/** Sem configuração, o `ns rpc` sobe mesmo assim e responde cada operação com o erro, em vez de morrer calado. */
-export function unconfigured(operations: RpcOperations): RpcOperations {
-  const fail = async () => {
-    throw preCondicao("CLI não configurado.", "Rode 'ns init' para configurar.");
-  };
-  return Object.fromEntries(Object.keys(operations).map((op) => [op, fail]));
-}
-
-function routeConsoleToStderr(): () => void {
-  const { log, info, debug } = console;
-  console.log = console.info = console.debug = (...args: unknown[]) => console.error(...args);
-  return () => {
-    console.log = log;
-    console.info = info;
-    console.debug = debug;
-  };
 }
