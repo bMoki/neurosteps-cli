@@ -6,7 +6,23 @@ import { commandErrorMessage, exec, execSync, type ShellResult } from "./shell";
 const BACKEND_DEBUG_PORT_BASE = 5005;
 // 9000 é a porta de management do master (application.properties); worktrees começam em 9001.
 const MANAGEMENT_PORT_BASE = 9001;
-const PORT_KEYS = ["DB_PORT", "BACKEND_PORT", "BACKEND_DEBUG_PORT", "MANAGEMENT_PORT", "FRONTEND_PORT", "MANAGER_PORT", "REPORT_SERVER_PORT"];
+/** As portas que o .workspace.env grava, com o que escuta em cada uma. */
+export const PORT_LABELS = {
+  DB_PORT: "banco",
+  BACKEND_PORT: "backend",
+  BACKEND_DEBUG_PORT: "debug do backend",
+  MANAGEMENT_PORT: "management do backend",
+  FRONTEND_PORT: "frontend",
+  MANAGER_PORT: "manager",
+  REPORT_SERVER_PORT: "report-server",
+} as const;
+export type PortKey = keyof typeof PORT_LABELS;
+
+export interface AssignedPort {
+  branch: string;
+  key: PortKey;
+  port: number;
+}
 
 export function isPortAvailable(port: number): boolean {
   let result: ShellResult;
@@ -40,20 +56,25 @@ export async function listListeningPorts(run: typeof exec = exec): Promise<Set<n
   return ports;
 }
 
-export function getAssignedPorts(): Set<number> {
-  const reserved = new Set<number>();
+/** As portas gravadas no .workspace.env de cada Branch de workspace. */
+export function listAssignedPorts(): AssignedPort[] {
+  const assigned: AssignedPort[] = [];
   for (const branch of listBranches()) {
     try {
       const content = readFileSync(join(WORKTREES_DIR, branch, ".workspace.env"), "utf8");
-      for (const key of PORT_KEYS) {
+      for (const key of Object.keys(PORT_LABELS) as PortKey[]) {
         const match = content.match(new RegExp(`^${key}="(\\d+)"`, "m"));
-        if (match) reserved.add(Number(match[1]));
+        if (match) assigned.push({ branch, key, port: Number(match[1]) });
       }
     } catch {
       // ignora branches ilegíveis
     }
   }
-  return reserved;
+  return assigned;
+}
+
+export function getAssignedPorts(): Set<number> {
+  return new Set(listAssignedPorts().map(({ port }) => port));
 }
 
 export function getNextPort(base: number, reserved: Set<number> = new Set()): number {
@@ -94,6 +115,27 @@ export function allocatePorts(includeManager = false): AllocatedPorts {
   }
 
   return result;
+}
+
+export interface SharedPort extends AssignedPort {
+  /** As outras Branches de workspace que gravaram a mesma porta, com o Serviço de cada uma. */
+  others: Array<Omit<AssignedPort, "port">>;
+}
+
+/** As portas da Branch de workspace que também estão gravadas em outra. */
+export function findSharedPorts(branch: string, assigned: AssignedPort[]): SharedPort[] {
+  return assigned
+    .filter((own) => own.branch === branch)
+    .map((own) => ({
+      ...own,
+      others: assigned.filter((other) => other.branch !== branch && other.port === own.port).map(({ branch, key }) => ({ branch, key })),
+    }))
+    .filter(({ others }) => others.length > 0);
+}
+
+/** Porta de um Repo opcional: nem em uso agora, nem gravada em outra Branch de workspace, mesmo com o Serviço parado. */
+export function allocateOptionalRepoPort(base: number): number {
+  return getNextPort(base, getAssignedPorts());
 }
 
 export function allocateManagementPort(): number {

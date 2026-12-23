@@ -12,7 +12,7 @@ import {
   hasParents,
 } from "../lib/config";
 import { copyTemplate } from "../lib/templates";
-import { ensureManagementPort } from "../lib/ports";
+import { PORT_LABELS, ensureManagementPort, findSharedPorts, listAssignedPorts } from "../lib/ports";
 import { dockerVolumeExists, dockerVolumeCreate, dockerVolumeCopy } from "../lib/docker";
 import { registerAlias, listAliases } from "../lib/portless";
 import { colors, heading, spinner } from "../lib/logger";
@@ -33,6 +33,7 @@ interface DiagnosticoDeps {
   listAliases: typeof listAliases;
   shell: typeof exec;
   shellSync: typeof execSync;
+  listAssignedPorts: typeof listAssignedPorts;
   noManager?: boolean;
   noReportServer?: boolean;
 }
@@ -48,6 +49,7 @@ const defaultDeps: DiagnosticoDeps = {
   listAliases: listAliases,
   shell: exec,
   shellSync: execSync,
+  listAssignedPorts,
 };
 
 export async function doctorAction(
@@ -69,6 +71,7 @@ export async function doctorAction(
     listAliases,
     shell,
     shellSync,
+    listAssignedPorts: assignedPorts,
   } = { ...defaultDeps, ...deps };
 
   const section = (title: string) => console.log(colors.bold(colors.info(`\n${title}`)));
@@ -568,6 +571,15 @@ export async function doctorAction(
         checkPass(`Porta ${port} disponível`);
       }
     }
+  }
+  // O status identifica o Serviço pela porta: porta repetida faz outra branch parecer Rodando.
+  const skipped = new Set([
+    ...(noManager || !hasMgr(branch) ? ["MANAGER_PORT"] : []),
+    ...(noReportServer || !hasRs(branch) ? ["REPORT_SERVER_PORT"] : []),
+  ]);
+  for (const { key, port, others } of findSharedPorts(branch, assignedPorts()).filter(({ key }) => !skipped.has(key))) {
+    const where = others.map((other) => (other.key === key ? other.branch : `${other.branch} (${PORT_LABELS[other.key]})`));
+    checkFail(`Porta ${port} do ${PORT_LABELS[key]} repetida em: ${where.join(", ")}`);
   }
 
   // Summary

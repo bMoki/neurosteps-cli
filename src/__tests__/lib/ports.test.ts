@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, spyOn } from "bun:test";
-import { isPortAvailable, getNextPort, getAssignedPorts, allocatePorts, ensureManagementPort, listListeningPorts } from "../../lib/ports";
+import { isPortAvailable, getNextPort, getAssignedPorts, allocatePorts, ensureManagementPort, findSharedPorts, listListeningPorts } from "../../lib/ports";
 import { createShellResult } from "../setup";
 import * as config from "../../lib/config";
 import * as fs from "fs";
@@ -191,5 +191,32 @@ describe("listListeningPorts", () => {
     const broken = mock((command: string[]) =>
       Promise.resolve(createShellResult(command, { exitCode: 1, stderr: "lsof: permissão negada" })));
     await expect(listListeningPorts(broken)).rejects.toThrow("listar portas em uso");
+  });
+});
+
+describe("findSharedPorts", () => {
+  test("aponta as portas da branch gravadas em outra, com o Serviço de cada uma", () => {
+    const shared = findSharedPorts("NS-1201", [
+      { branch: "master", key: "REPORT_SERVER_PORT", port: 3030 },
+      { branch: "NS-1201", key: "REPORT_SERVER_PORT", port: 3030 },
+      { branch: "NS-1201", key: "MANAGER_PORT", port: 3055 },
+      { branch: "NS-1640", key: "REPORT_SERVER_PORT", port: 3030 },
+      { branch: "NS-9", key: "MANAGER_PORT", port: 3055 },
+      { branch: "NS-10", key: "FRONTEND_PORT", port: 3014 },
+    ]);
+
+    expect(shared).toEqual([
+      {
+        branch: "NS-1201",
+        key: "REPORT_SERVER_PORT",
+        port: 3030,
+        others: [{ branch: "master", key: "REPORT_SERVER_PORT" }, { branch: "NS-1640", key: "REPORT_SERVER_PORT" }],
+      },
+      { branch: "NS-1201", key: "MANAGER_PORT", port: 3055, others: [{ branch: "NS-9", key: "MANAGER_PORT" }] },
+    ]);
+  });
+
+  test("sem porta repetida, nada", () => {
+    expect(findSharedPorts("NS-1", [{ branch: "NS-1", key: "BACKEND_PORT", port: 8081 }, { branch: "NS-2", key: "BACKEND_PORT", port: 8082 }])).toEqual([]);
   });
 });
