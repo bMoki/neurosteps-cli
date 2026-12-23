@@ -1,14 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { type BranchStatus, type StatusResult, naoEncontrado } from "../../core";
+import { ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
+import { type BranchStatus, type NsQuestion, type PrepareResult, type StatusResult, cancelado, naoEncontrado } from "../../core";
 import { createMcpServer } from "../../mcp/server";
-import { MCP_TOOLS, type McpTool } from "../../mcp/tools";
 import { type NsOperations, type RpcOperationDeps, createRpcOperations, unconfigured } from "../../rpc/operations";
 
-async function connect(operations: NsOperations, options: { logError?: (error: unknown) => void; tools?: McpTool[] } = {}) {
-  const server = createMcpServer(operations, { version: "9.9.9", ...options });
-  const client = new Client({ name: "teste", version: "0" });
+interface ConnectOptions {
+  logError?: (error: unknown) => void;
+  closing?: AbortSignal;
+  /** Responde as elicitations como o humano; sem ele, o cliente não declara elicitation. */
+  elicit?: (message: string) => ElicitResult | Promise<ElicitResult>;
+}
+
+async function connect(operations: NsOperations, options: ConnectOptions = {}) {
+  const { elicit, ...deps } = options;
+  const server = createMcpServer(operations, { version: "9.9.9", ...deps });
+  const client = new Client({ name: "teste", version: "0" }, { capabilities: elicit ? { elicitation: {} } : {} });
+  if (elicit) client.setRequestHandler(ElicitRequestSchema, (request) => elicit(request.params.message));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return client;
@@ -41,15 +50,70 @@ function branchStatus(overrides: Partial<BranchStatus> = {}): BranchStatus {
 
 const status = (...branches: BranchStatus[]): StatusResult => ({ worktreesDir: "/w", baseRepos: [{ repo: "backend", path: "/b" }], branches });
 
+const prepared = (branch = "NS-1433"): PrepareResult => ({
+  branch,
+  ports: { db: 5438, backend: 8084, frontend: 3015 },
+  urls: { backend: "https://ns-1433.api.localhost/api", frontend: "https://ns-1433.localhost" },
+  services: [],
+  depsInstalled: [],
+  depsReused: [],
+  depsMissing: [],
+});
+
+const INSTALL_DEPS: NsQuestion = {
+  id: "prepare.install-deps.frontend",
+  message: "node_modules do frontend não encontrado. Instalar dependências agora?",
+  default: true,
+  whenUnavailable: "default",
+};
+
+/** Um `prepare` que faz a pergunta e devolve a resposta em `depsInstalled`. */
+const askingPrepare = (question: NsQuestion): Partial<RpcOperationDeps> => ({
+  runPrepare: async (input, ctx) => ({ ...prepared(input.branch), depsInstalled: (await ctx.ask(question)) ? ["frontend"] : [] }),
+});
+
+const textOf = (result: Awaited<ReturnType<Client["callTool"]>>) => (result.content as Array<{ text: string }>)[0]!.text;
+
 describe("ns mcp: tools", () => {
-  test("lista a tool status com descrição, annotations de leitura e o schema do registro", async () => {
+  test("lista as tools sem confirmação, com as annotations da tabela do plano", async () => {
     const client = await withDeps({});
     const { tools } = await client.listTools();
 
-    expect(tools.map((tool) => tool.name)).toEqual(["status"]);
-    const [tool] = tools;
-    expect(tool!.annotations).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: false });
-    expect(tool!.annotations?.destructiveHint).toBeUndefined();
+    const table = Object.fromEntries(tools.map(({ name, annotations: a }) =>
+      [name, [a?.readOnlyHint, a?.destructiveHint, a?.idempotentHint, a?.openWorldHint]]));
+    expect(table).toEqual({
+      status: [true, undefined, true, false],
+      prepare: [false, false, true, true],
+      start: [false, false, true, true],
+      stop: [false, false, true, false],
+      new: [false, false, false, true],
+      add_repo: [false, false, false, true],
+      pull: [false, false, false, true],
+      deps: [true, undefined, true, false],
+      install_deps: [false, false, true, true],
+      set_nickname: [false, false, true, false],
+      snapshots: [true, undefined, true, false],
+    });
+    expect(tools.every((tool) => tool.description && tool.annotations?.title)).toBe(true);
+  });
+
+  test("as descrições dizem o que a tool não faz e, nas longas, o que fazer depois de uma interrupção", async () => {
+    const client = await withDeps({});
+    const { tools } = await client.listTools();
+    const description = (name: string) => tools.find((tool) => tool.name === name)!.description!;
+
+    expect(description("prepare")).toContain("Não põe nenhum Serviço no ar");
+    expect(description("start")).toContain("Serviço que já atende na porta (subiu pelo terminal ou pela IDE) fica como está");
+    for (const name of ["new", "start", "prepare", "install_deps", "pull"]) {
+      expect(description(name)).toContain("consulte `status` antes de repetir");
+    }
+  });
+
+  test("lista o schema de input do registro", async () => {
+    const client = await withDeps({});
+    const { tools } = await client.listTools();
+
+    const tool = tools.find(({ name }) => name === "status");
     expect(tool!.description).toContain("só vêm com `branch`");
     expect(tool!.inputSchema).toMatchObject({
       type: "object",
@@ -149,8 +213,7 @@ describe("ns mcp: erros", () => {
   });
 
   test("input inválido de enum diz os valores aceitos", async () => {
-    const stop: McpTool = { name: "stop", operation: "stop", description: "", annotations: {} };
-    const client = await connect(createRpcOperations(), { tools: [...MCP_TOOLS, stop] });
+    const client = await withDeps({});
 
     const result = await client.callTool({ name: "stop", arguments: { branch: "x", service: "db" } });
 
@@ -199,5 +262,187 @@ describe("ns mcp: erros", () => {
       message: "CLI não configurado.",
       hint: "Rode 'ns init' para configurar.",
     });
+  });
+});
+
+describe("ns mcp: progresso", () => {
+  test("com progressToken, cada evento do núcleo chega como notifications/progress", async () => {
+    const client = await withDeps({
+      runPrepare: async (input, ctx) => {
+        ctx.emit({ step: "database:start", label: "Iniciando PostgreSQL..." });
+        ctx.emit({ step: "prepare:deps", label: "Instalando dependências do frontend...", index: 2, total: 3 });
+        return prepared(input.branch);
+      },
+    });
+    const progress: Array<{ progress: number; message?: string }> = [];
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } }, undefined, {
+      onprogress: ({ progress: step, message }) => progress.push({ progress: step, message }),
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(progress).toEqual([
+      { progress: 1, message: "Iniciando PostgreSQL..." },
+      { progress: 2, message: "[2/3] Instalando dependências do frontend..." },
+    ]);
+  });
+
+  test("sem progressToken, os eventos são descartados", async () => {
+    const client = await withDeps({
+      runPrepare: async (input, ctx) => {
+        ctx.emit({ step: "database:start", label: "Iniciando PostgreSQL..." });
+        return prepared(input.branch);
+      },
+    });
+    const notifications: unknown[] = [];
+    client.fallbackNotificationHandler = async (notification) => { notifications.push(notification); };
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(result.structuredContent).toMatchObject({ branch: "NS-1433" });
+    expect(notifications).toEqual([]);
+  });
+});
+
+describe("ns mcp: perguntas", () => {
+  test("ctx.ask vira elicitation de sim/não, e a resposta chega ao núcleo", async () => {
+    const asked: string[] = [];
+    const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), {
+      elicit: (message) => { asked.push(message); return { action: "accept", content: { answer: false } }; },
+    });
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(asked).toEqual([INSTALL_DEPS.message]);
+    expect(result.structuredContent).toMatchObject({ depsInstalled: [] });
+  });
+
+  test("aceita com sim instala; recusada vale não", async () => {
+    const answers: ElicitResult[] = [{ action: "accept", content: { answer: true } }, { action: "decline" }];
+    const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), { elicit: () => answers.shift()! });
+
+    const accepted = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+    const declined = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(accepted.structuredContent).toMatchObject({ depsInstalled: ["frontend"] });
+    expect(declined.structuredContent).toMatchObject({ depsInstalled: [] });
+  });
+
+  test("elicitation cancelada pelo humano cancela a operação, com a dica do campo que decide antes", async () => {
+    const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), { elicit: () => ({ action: "cancel" }) });
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      category: "cancelado",
+      hint: "Informe `installMissingDeps` para decidir sem perguntar.",
+    });
+  });
+
+  test("sem elicitation no cliente, vale o whenUnavailable da pergunta", async () => {
+    const client = await withDeps(askingPrepare(INSTALL_DEPS));
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(result.structuredContent).toMatchObject({ depsInstalled: ["frontend"] });
+  });
+
+  test("sem elicitation, pergunta que aborta cancela com a dica do campo que decide antes, mesmo quando a operação reescreve a dica", async () => {
+    const question = { ...INSTALL_DEPS, whenUnavailable: "abort" } as const;
+    // Como o núcleo do `new`: o erro do prepare sobe com a dica de que a branch foi criada.
+    const client = await withDeps({
+      runNew: async (_input, ctx) => {
+        await ctx.ask(question).catch((error) => { throw cancelado(error.message, "A branch foi criada. Para preparar de novo: ns prepare NS-1433"); });
+        throw new Error("não chega aqui");
+      },
+    });
+
+    const result = await client.callTool({ name: "new", arguments: { branch: "NS-1433" } });
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toStartWith("[cancelado] Cancelado: não há como responder");
+    expect(result.structuredContent).toMatchObject({
+      hint: "A branch foi criada. Para preparar de novo: ns prepare NS-1433 Informe `installMissingDeps` para decidir sem perguntar.",
+    });
+  });
+
+  test("sem elicitation, a dica de terminal do núcleo dá lugar à do campo que decide antes", async () => {
+    const client = await withDeps(askingPrepare({ ...INSTALL_DEPS, whenUnavailable: "abort" }));
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(result.structuredContent).toMatchObject({ category: "cancelado", hint: "Informe `installMissingDeps` para decidir sem perguntar." });
+  });
+
+  test("quando o cliente fecha a entrada, a pergunta aberta deixa de esperar e vale o whenUnavailable", async () => {
+    const closing = new AbortController();
+    const asked = Promise.withResolvers<void>();
+    const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), {
+      closing: closing.signal,
+      elicit: () => { asked.resolve(); return new Promise<ElicitResult>(() => {}); },
+    });
+
+    const call = client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+    await asked.promise;
+    closing.abort();
+
+    expect((await call).structuredContent).toMatchObject({ depsInstalled: ["frontend"] });
+  });
+
+  test("resposta de elicitation fora do schema vai para o log e vale o whenUnavailable", async () => {
+    const logged: unknown[] = [];
+    const client = await connect(createRpcOperations(askingPrepare(INSTALL_DEPS)), {
+      logError: (error) => logged.push(error),
+      elicit: () => ({ action: "accept", content: { answer: "talvez" } }),
+    });
+
+    const result = await client.callTool({ name: "prepare", arguments: { branch: "NS-1433" } });
+
+    expect(result.structuredContent).toMatchObject({ depsInstalled: ["frontend"] });
+    expect(logged).toHaveLength(1);
+  });
+});
+
+describe("ns mcp: interrupção", () => {
+  test("notifications/cancelled não interrompe a operação: ela termina e o resultado é descartado", async () => {
+    let release!: () => void;
+    let finished = false;
+    const started = Promise.withResolvers<void>();
+    const client = await withDeps({
+      runPull: async (input) => {
+        started.resolve();
+        await new Promise<void>((resolve) => { release = resolve; });
+        finished = true;
+        return { branch: input.branch, repos: [] };
+      },
+    });
+    const abort = new AbortController();
+
+    const call = client.callTool({ name: "pull", arguments: { branch: "NS-1433" } }, undefined, { signal: abort.signal });
+    await started.promise;
+    abort.abort("interrompido");
+    await expect(call).rejects.toThrow();
+    release();
+    await Bun.sleep(0);
+
+    expect(finished).toBe(true);
+    expect((await client.listTools()).tools).not.toHaveLength(0);
+  });
+});
+
+describe("ns mcp: start", () => {
+  test("sem tmux, responde pre-condicao antes de preparar", async () => {
+    let preparedBranch = false;
+    const client = await withDeps({
+      runTmux: async () => { throw new Error("tmux: command not found"); },
+      runPrepare: async (input) => { preparedBranch = true; return prepared(input.branch); },
+    });
+
+    const result = await client.callTool({ name: "start", arguments: { branch: "NS-1433" } });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({ category: "pre-condicao", hint: "Instale com: brew install tmux" });
+    expect(preparedBranch).toBe(false);
   });
 });

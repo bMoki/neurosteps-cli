@@ -54,6 +54,36 @@ describe("ns mcp pelo stdio", () => {
     expect(stderrLines).toEqual([["log solto"]]);
   });
 
+  test("chamada cancelada não trava o fechamento: a operação termina e não é respondida", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let release!: () => void;
+    let finished = false;
+    const operations = createRpcOperations({
+      runPull: async (pull) => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        finished = true;
+        return { branch: pull.branch, repos: [] };
+      },
+    });
+    const callPull = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "pull", arguments: { branch: "x" } } };
+    const cancelled = { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3, reason: "interrompido" } };
+
+    const serving = serveMcp({ input, output, operations, version: "1.0.0" });
+    input.write(ndjson(INITIALIZE, INITIALIZED, callPull));
+    while (!release) await Bun.sleep(1);
+    input.end(ndjson(cancelled));
+    await Bun.sleep(10);
+    expect(finished).toBe(false);
+    release();
+    await serving;
+    output.end();
+
+    expect(finished).toBe(true);
+    const lines = (await collect(output)).trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines.map((message) => message.id)).toEqual([1]);
+  });
+
   test("o processo ns mcp lista as tools e termina quando o stdin fecha", async () => {
     const child = Bun.spawn([process.execPath, "run", "src/index.ts", "mcp"], {
       cwd: REPO_ROOT,
@@ -70,6 +100,6 @@ describe("ns mcp pelo stdio", () => {
 
     expect(exitCode).toBe(0);
     expect(lines[0].result).toMatchObject({ protocolVersion: "2025-11-25", serverInfo: { name: "ns", version: "1.1.0" } });
-    expect(lines[1].result.tools.map((tool: { name: string }) => tool.name)).toEqual(["status"]);
+    expect(lines[1].result.tools.map((tool: { name: string }) => tool.name)).toContain("start");
   }, 20_000);
 });
