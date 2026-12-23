@@ -25,6 +25,15 @@ Abre um app gráfico no Mac; um agente raramente precisa. Entra se aparecer o pe
 **Log do banco em `logs`.**
 O `logs` lê só os quatro Serviços. O banco tem `ns db logs`, que lê do container. Unificar se o agente precisar.
 
+**Linha longa demais no `logs`.**
+O `logs` limita o número de linhas, não o tamanho de cada uma. Uma linha enorme (um JSON minificado, um bundle) pode encher o contexto do agente. Cortar cada linha num tamanho fixo se isso aparecer.
+
+**`grep` sem limite de tempo no `logs`.**
+O `grep` é uma expressão regular de quem chama, aplicada ao log inteiro. Uma expressão de backtracking catastrófico num log grande prende o `ns mcp` ou o `ns rpc` até terminar. Risco baixo com um usuário só; limitar o tempo (rodar num worker) se aparecer.
+
+**Autocomplete do Serviço no `ns logs`.**
+O autocomplete completa a branch, mas não o segundo argumento (`backend`, `frontend`, ...). Os scripts de completion só sabem de comando seguido de branch.
+
 **Avaliação automatizada.**
 A bateria de [03](03-avaliacao.md) é manual. Automatizar só vale se as descrições mudarem com frequência.
 

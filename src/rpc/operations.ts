@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   DEPS_REPOS,
+  LOG_LINES_DEFAULT,
+  LOG_LINES_MAX,
   OPTIONAL_REPOS,
   type NsContext,
   type PrepareInput,
@@ -16,6 +18,7 @@ import {
   runDbSnapshots as defaultRunDbSnapshots,
   runDepsStatus as defaultRunDepsStatus,
   runInstallDeps as defaultRunInstallDeps,
+  runLogs as defaultRunLogs,
   runNew as defaultRunNew,
   runPrepare as defaultRunPrepare,
   runPull as defaultRunPull,
@@ -76,6 +79,7 @@ export interface RpcOperationDeps {
   runDbRestore: typeof defaultRunDbRestore;
   runDbRmSnapshot: typeof defaultRunDbRmSnapshot;
   runSetNickname: typeof defaultRunSetNickname;
+  runLogs: typeof defaultRunLogs;
   runTmux: typeof exec;
   listListeningPorts: () => Promise<Set<number>>;
 }
@@ -98,6 +102,7 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
   const runDbRestore = deps.runDbRestore ?? defaultRunDbRestore;
   const runDbRmSnapshot = deps.runDbRmSnapshot ?? defaultRunDbRmSnapshot;
   const runSetNickname = deps.runSetNickname ?? defaultRunSetNickname;
+  const runLogs = deps.runLogs ?? defaultRunLogs;
   const runTmux = deps.runTmux ?? exec;
   const listening = deps.listListeningPorts ?? (() => listListeningPorts());
   const installMissingDeps = z.enum(["always", "ask", "never"]).default("ask");
@@ -185,6 +190,15 @@ export function createRpcOperations(deps: Partial<RpcOperationDeps> = {}) {
     setNickname: withInput(
       z.strictObject({ branch: z.string().min(1), nickname: z.string() }),
       (input, ctx) => runSetNickname(input, ctx),
+    ),
+    logs: withInput(
+      z.strictObject({
+        branch: z.string().min(1),
+        service: z.enum(SERVICE_IDS),
+        lines: z.number().int().min(1).max(LOG_LINES_MAX).default(LOG_LINES_DEFAULT),
+        grep: z.string().min(1).optional(),
+      }),
+      (input, ctx) => runLogs(input, ctx),
     ),
   } satisfies Record<string, ValidatedOperation>;
 }

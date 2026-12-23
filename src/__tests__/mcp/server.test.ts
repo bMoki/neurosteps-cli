@@ -83,6 +83,7 @@ describe("ns mcp: tools", () => {
       [name, [a?.readOnlyHint, a?.destructiveHint, a?.idempotentHint, a?.openWorldHint]]));
     expect(table).toEqual({
       status: [true, undefined, true, false],
+      logs: [true, undefined, true, false],
       prepare: [false, false, true, true],
       start: [false, false, true, true],
       stop: [false, false, true, false],
@@ -428,6 +429,39 @@ describe("ns mcp: interrupção", () => {
 
     expect(finished).toBe(true);
     expect((await client.listTools()).tools).not.toHaveLength(0);
+  });
+});
+
+describe("ns mcp: logs", () => {
+  test("a descrição liga o logs ao status: o status diz o estado, o logs diz por quê", async () => {
+    const client = await withDeps({});
+    const { tools } = await client.listTools();
+    const description = (name: string) => tools.find((tool) => tool.name === name)!.description!;
+
+    expect(description("logs")).toContain("o `status` diz o estado, o `logs` diz por quê");
+    expect(description("status")).toContain("para saber por que um Serviço Falhou, `logs`");
+  });
+
+  test("devolve as linhas do núcleo; Serviço sem log não é erro", async () => {
+    const client = await withDeps({
+      runLogs: async (input) => ({ branch: input.branch, service: input.service, file: "/s/NS-1433/manager.log", exists: false, lines: [], total: 0, truncated: false }),
+    });
+
+    const result = await client.callTool({ name: "logs", arguments: { branch: "NS-1433", service: "manager" } });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.structuredContent).toEqual({ branch: "NS-1433", service: "manager", file: "/s/NS-1433/manager.log", exists: false, lines: [], total: 0, truncated: false });
+  });
+
+  test("branch inexistente volta como nao-encontrado; serviço fora do Plano de serviços, com os valores aceitos", async () => {
+    const client = await withDeps({ runLogs: async () => { throw naoEncontrado("Worktree 'NS-9' não encontrada", "Veja as branches com: ns status"); } });
+
+    const missing = await client.callTool({ name: "logs", arguments: { branch: "NS-9", service: "backend" } });
+    const db = await client.callTool({ name: "logs", arguments: { branch: "NS-9", service: "db" } });
+
+    expect(missing.structuredContent).toMatchObject({ category: "nao-encontrado" });
+    expect(db.isError).toBe(true);
+    expect(textOf(db)).toContain("backend");
   });
 });
 

@@ -1,5 +1,5 @@
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import type { BranchStatus, StatusResult } from "../core";
+import { type BranchStatus, LOG_LINES_DEFAULT, LOG_LINES_MAX, type StatusResult } from "../core";
 import type { NsOperations } from "../rpc/operations";
 
 /**
@@ -42,10 +42,20 @@ export const MCP_TOOLS: McpTool[] = [
     description: [
       "Estado das Branches de workspace: o Estado de serviço de cada Serviço (banco, backend, frontend, manager, report-server: Rodando, Iniciando, Falhou ou Parado), o Apelido, as flags e o dia do último commit e do último uso do ns.",
       "Sem `branch`, devolve só esse resumo de todas as branches (Serviço ausente em `states` é o que a branch não tem); portas, URLs do Portless, sessões tmux, Repos, o motivo de um Serviço que Falhou e as datas completas só vêm com `branch`.",
-      "Use antes de iniciar, parar ou repetir uma operação, para ver o estado real. Só lê: não sobe nem para nada.",
+      "Use antes de iniciar, parar ou repetir uma operação, para ver o estado real; para saber por que um Serviço Falhou, `logs`. Só lê: não sobe nem para nada.",
     ].join(" "),
     annotations: { title: "Status das branches", ...READ_ONLY },
     projection: (result, input) => projectStatus(result as StatusResult, typeof input.branch === "string"),
+  },
+  {
+    name: "logs",
+    operation: "logs",
+    description: [
+      "Lê o fim do Log de serviço de um Serviço (`service`: backend, frontend, manager ou report-server) de uma Branch de workspace: a saída do Serviço, sem as cores do terminal, gravada desde o último `start`.",
+      `Use quando o \`status\` diz que um Serviço Falhou ou não sai de Iniciando: o \`status\` diz o estado, o \`logs\` diz por quê. \`lines\` (padrão ${LOG_LINES_DEFAULT}, até ${LOG_LINES_MAX}) limita as linhas; \`grep\` (expressão regular, sem diferenciar maiúsculas, ex.: \`error|exception\`) filtra antes de limitar.`,
+      "Devolve `exists: false` se o Serviço nunca subiu por `start` (não há log); `truncated` diz se havia mais linhas que as devolvidas. O log do banco não está aqui. Só lê.",
+    ].join(" "),
+    annotations: { title: "Log de um Serviço", ...READ_ONLY },
   },
   {
     name: "prepare",

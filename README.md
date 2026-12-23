@@ -171,6 +171,16 @@ ns status --all
 
 Cada serviço aparece num de quatro estados: **Rodando** (`●`, atende na porta), **Iniciando** (`◐`, a sessão tmux está viva mas a porta ainda não responde), **Falhou** (`✕`, o processo terminou sem `ns stop`; o detalhe da branch aponta o log) e **Parado** (`○`). O banco só fica Rodando ou Parado. No `--plain` os estados saem como `on`, `starting`, `failed` e `off`; no `--json` as chaves booleanas continuam dizendo só se está Rodando, e `states` traz os quatro estados.
 
+### Ler o log de um serviço
+
+```bash
+ns logs minha-branch backend
+ns logs minha-branch backend --lines 500
+ns logs minha-branch frontend --grep "error|warn"
+```
+
+Cada serviço que o `ns start` sobe grava a saída em `~/.local/state/ns/<branch>/<serviço>.log` (ou `NS_STATE_DIR`), e o arquivo recomeça a cada start. O `ns logs` mostra o fim dele sem as cores do terminal: 200 linhas por padrão, até 2000. O `--grep` é uma expressão regular, sem diferenciar maiúsculas, e filtra antes de cortar. As linhas saem no stdout; o aviso de corte e o caminho do arquivo, no stderr. O log do banco continua no `ns db logs`.
+
 ### Diagnosticar e corrigir
 
 ```bash
@@ -293,8 +303,9 @@ ns rm minha-branch --force
 | `ns status` | Mostra status compacto de todas as branches. | Lê `~/Developer/worktrees` ou `NS_BASE_DIR/worktrees`. |
 | `ns status <branch>` | Mostra detalhes de uma branch. | Inclui portas, DB e aliases. |
 | `ns status --all` | Mostra detalhes de todas as branches. | Mais verboso. |
-| `ns rpc` | Serve as operações do núcleo em NDJSON pelo stdin/stdout: `status`, `prepare`, `start` e `stop`. | Usado pelo Thalamus e outros adapters. O `start` exige tmux. Protocolo na [ADR 0003](docs/adr/0003-ns-rpc-adapter-stdio.md). |
-| `ns mcp` | Servidor MCP pelo stdin/stdout, para agentes como o Claude Code. Por enquanto serve a tool `status`. | Instale com `claude mcp add --scope user ns -- ns mcp`. Decisão na [ADR 0004](docs/adr/0004-ns-mcp-adapter.md). |
+| `ns rpc` | Serve as operações do núcleo em NDJSON pelo stdin/stdout, entre elas `status`, `prepare`, `start`, `stop` e `logs`. | Usado pelo Thalamus e outros adapters. O `start` exige tmux. Protocolo na [ADR 0003](docs/adr/0003-ns-rpc-adapter-stdio.md). |
+| `ns mcp` | Servidor MCP pelo stdin/stdout, para agentes como o Claude Code. Serve as tools de leitura (`status`, `logs`, `deps`, `snapshots`) e as operações sem confirmação (`prepare`, `start`, `stop`, `new`, `pull` e outras). | Instale com `claude mcp add --scope user ns -- ns mcp`. Decisão na [ADR 0004](docs/adr/0004-ns-mcp-adapter.md). |
+| `ns logs <branch> <serviço>` | Mostra o fim do log de um serviço (`backend`, `frontend`, `manager`, `report-server`). | `--lines <n>` (padrão 200, até 2000) e `--grep <regex>`. Só há log de serviço que subiu pelo `ns start`. |
 | `ns doctor <branch>` | Diagnostica configuração da branch. | Verifica worktree, env, Docker, Portless e portas. |
 | `ns doctor <branch> --fix` | Tenta corrigir problemas conhecidos. | Pode recriar templates, volume e aliases. |
 

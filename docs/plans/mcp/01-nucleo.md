@@ -27,7 +27,15 @@ Ler o fim do Log de serviço de um dos quatro Serviços do Plano de serviços (b
 
 **Resultado:** as linhas, quantas havia no total, se foi cortado, e o caminho do arquivo (para o humano abrir).
 
-O terminal ganha `ns logs <branch> <serviço>` de graça (oportunidade listada em `plugin-adapters/99-pendencias.md`).
+**Decisões da implementação**
+
+- "Só o fim" é sobre memória: o arquivo é lido em pedaços e só as últimas `lines` linhas ficam guardadas. O arquivo inteiro passa pela leitura, porque o `total` e o `grep` precisam dele; sem `grep`, só as linhas que ficam são limpas. O log recomeça a cada start, mas um backend que roda dias pode deixá-lo grande: se a leitura ficar lenta, contar o `total` pelos bytes de `\n` e ler o fim de trás para frente.
+- `grep` é expressão regular, sem diferenciar maiúsculas (`error|exception` pega `ERROR`). Expressão inválida é `pre-condicao`.
+- Com `grep`, `total` conta as linhas que casam; `truncated` é `total` maior que as linhas devolvidas.
+- Sem arquivo: `exists: false`, sem linhas. Isso cobre o Serviço que nunca subiu pelo `start` e o que a branch não tem.
+- O texto escrito por cima com `\r` (barras de progresso) fica só com a última versão, como o terminal mostraria.
+
+O terminal ganha `ns logs <branch> <serviço>` de graça (era uma oportunidade de `plugin-adapters/99-pendencias.md`, que sai de lá com este ticket).
 
 ## `db_reset`: recriar o banco da branch
 

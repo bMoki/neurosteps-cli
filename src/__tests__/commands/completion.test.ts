@@ -43,6 +43,11 @@ describe("completion fish", () => {
     expect(script).toContain('complete -c ns -n "__ns_needs_add_branch" -a "(__ns_branches)"');
   });
 
+  test("logs completes the branch", () => {
+    const script = renderFishCompletion(["FEAT-123"], "/tmp/worktrees");
+    expect(script).toMatch(/contains -- \$tokens\[2\] [^\n]*\blogs\b/);
+  });
+
   test("branch completion is positional for fish", () => {
     const script = renderFishCompletion(["FEAT-123"], "/tmp/worktrees");
 

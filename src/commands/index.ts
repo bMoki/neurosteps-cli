@@ -15,6 +15,7 @@ import { completionCommand } from "./completion";
 import { addCommand } from "./add";
 import { pullCommand } from "./pull";
 import { depsCommand } from "./deps";
+import { logsCommand } from "./logs";
 import { rpcCommand } from "./rpc";
 import { mcpCommand } from "./mcp";
 
@@ -37,6 +38,7 @@ export {
   addCommand,
   pullCommand,
   depsCommand,
+  logsCommand,
   rpcCommand,
   mcpCommand,
 };

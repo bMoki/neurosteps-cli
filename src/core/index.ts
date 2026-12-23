@@ -82,3 +82,6 @@ export { runDbRestore, runDbRestorePreview, runDbRmSnapshot, runDbSnapshot, runD
 
 export type { NicknameDeps, SetNicknameInput, SetNicknameResult } from "./operations/nickname";
 export { NICKNAME_MAX_LENGTH, normalizeNickname, readNickname, runSetNickname } from "./operations/nickname";
+
+export type { LogsDeps, LogsInput, LogsResult } from "./operations/logs";
+export { LOG_LINES_DEFAULT, LOG_LINES_MAX, runLogs } from "./operations/logs";
